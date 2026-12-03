@@ -920,7 +920,7 @@
             <select class="select" id="umStatus"><option value="1">Active</option><option value="0">Inactive</option></select></div>
         </div>
         <label for="umEmail">Email *</label>
-        <input id="umEmail" type="email" placeholder="name@sarlogisolutions.com or @sartransport.com" required>
+        <input id="umEmail" type="email" placeholder="name@sarlogisolutions.com, @sartransport.com or @rtwlogistics.net" required>
       </div>
       <div class="tf-foot">
         <span id="umMsg"></span>
@@ -2477,7 +2477,7 @@ $("admAddBtn").onclick = () => openUserForm(null);
 
 // Import CSV: read the file or the pasted text, show each row with what will happen (New / Update / why it's
 // skipped), then send the valid rows in one importUsers call. The server checks them again.
-const IM_DOMAINS = ["sarlogisolutions.com", "sartransport.com"];
+const IM_DOMAINS = ["sarlogisolutions.com", "sartransport.com", "rtwlogistics.net"];
 const im = { rows: [] };
 function parseCsv(text) {
   const out = []; let row = [], cell = "", q = false;
@@ -2508,7 +2508,7 @@ function readImport() {
       const role = roleIn ? ROLE_NAMES.find((r) => r.toLowerCase() === roleIn.toLowerCase()) : "Viewer";
       const r = { name: get("name"), email, role: role || roleIn, active: !["inactive", "no", "false", "0"].includes(statusIn) };
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) r.err = "Not a valid email";
-      else if (!IM_DOMAINS.includes(email.split("@")[1])) r.err = "Only sarlogisolutions.com, sartransport.com";
+      else if (!IM_DOMAINS.includes(email.split("@")[1])) r.err = "Only " + IM_DOMAINS.join(", ");
       else if (!role) r.err = `Unknown role "${roleIn}"`;
       else if (statusIn && !["active", "inactive", "yes", "no", "true", "false", "1", "0"].includes(statusIn)) r.err = `Unknown status "${get("status")}"`;
       else if (email === String(me.email).toLowerCase()) r.err = "Your own account isn't changed";
