@@ -35,7 +35,7 @@
 // the browser a session token of this dashboard (signed with a key derived from SSO_SHARED_SECRET, 12 hours),
 // sent the same way, "Authorization: Bearer <session token>". The user list decides access either way.
 // Environment: GOOGLE_CLIENT_ID (optional, overrides the default below),
-//              ALLOWED_DOMAINS (default sarlogisolutions.com, sartransport.com), ADMIN_EMAILS (comma-separated),
+//              ALLOWED_DOMAINS (default sarlogisolutions.com, sartransport.com, rtwlogistics.net), ADMIN_EMAILS (comma-separated),
 //              AUDIT_URI (cluster holding sar-internal-audit; AUDIT_MONGO_DB renames it).
 
 import crypto from "node:crypto";
@@ -50,7 +50,7 @@ export class HttpError extends Error {
 }
 
 const list = (v) => (v || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-const allowedDomains = () => list(process.env.ALLOWED_DOMAINS || "sarlogisolutions.com,sartransport.com");
+const allowedDomains = () => list(process.env.ALLOWED_DOMAINS || "sarlogisolutions.com,sartransport.com,rtwlogistics.net");
 
 // ============================================================ MongoDB (shared with api/mongo-batch.js)
 const g = globalThis;
