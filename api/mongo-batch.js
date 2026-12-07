@@ -127,14 +127,21 @@ async function canadaEvaJobs(db) {
     t.rev  += toNum(e.unbilledRevenue);
     t.cost += toNum(filled(e.unpostedCost) ? e.unpostedCost : e.unbilledCost);
   }
+  // Revenue Not Billed only once the job's ETD/ETA New (› ETD/ETA › Job Date) is on or before today − 3, Cost Not
+  // Posted on or before today − 7 (calendar days in IST; the cut-off day itself counts)
+  const today = istToday();
   const out = { fields: EVA_JOB_FIELDS, rows: [] };
   for (const [job, t] of byJob) {
     if (!t.direction) continue;
-    out.rows.push(evaRow([
+    const day = calDay(t.etdEtaNew || t.etdEta || t.jobDate);
+    const due = (days) => day !== null && day <= today - days * 864e5;
+    const [rev, cost] = [round2(t.rev), round2(t.cost)];
+    out.rows.push([
       job, t.direction, t.lob2 || (t.direction === "General" ? "GEN" : "SEA " + t.direction.toUpperCase()),
       t.location || "(No Branch)", t.jobOwner || t.salesPerson || "(Unknown)",
       t.direction === "General" ? (t.jobDate || t.etdEtaNew || t.etdEta) : (t.etdEtaNew || t.etdEta || t.jobDate),
-    ], t.rev, t.cost, t.locked));
+      rev, cost, rev > 0 && due(3), cost > 0 && due(7), !!t.locked,
+    ]);
   }
   return out;
 }
@@ -206,6 +213,18 @@ const titleCase = (s) => String(s).toLowerCase().replace(/\b\w/g, (c) => c.toUpp
 const isAirOpen = (d, today) => { const t = timeOf(d.etdEtaNew); return !filled(d.operationLockDate) && t !== null && today >= t + 7 * 864e5; };
 // Ocean (isOpsLockPending in the Sea Export Ops dashboard): the IST day of ETD/ETA New › Job Date, + 7 days, is today or before
 const istDay = (t) => Math.floor((t + IST_MS) / 864e5) * 864e5 - IST_MS;
+// The IST day of a date as the sheets write it: 15-Jun-2026, 15/06/2026 or a timestamp (null when unreadable)
+const MON3 = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function calDay(v) {
+  const s = String(v ?? "").trim();
+  let m = s.match(/^(\d{1,2})[-\s/]([A-Za-z]{3})[A-Za-z]*[-\s/](\d{2,4})/);
+  if (m && MON3[m[2].toLowerCase()] !== undefined) return istDay(Date.UTC(m[3].length === 2 ? 2000 + +m[3] : +m[3], MON3[m[2].toLowerCase()], +m[1]));
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return istDay(Date.UTC(+m[3], +m[2] - 1, +m[1]));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return istDay(Date.parse(s));
+  const t = timeOf(s);
+  return t === null ? null : istDay(t);
+}
 const isSeaOpen = (d, today) => { const t = timeOf(d.etdEtaNew || d.jobDate); return !filled(d.operationLockDate) && t !== null && today >= istDay(t) + 7 * 864e5; };
 
 // One row per job in usa_ops_jobs, as the USA dashboard reads them: branch = jobBranch › branch ›

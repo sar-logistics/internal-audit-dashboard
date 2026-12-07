@@ -1071,7 +1071,7 @@ async function start() {
 // Each connected company tab reads its own database through api/mongo-batch.js (dataset), in the
 // currency its data is stored in (source). Pop-up columns per company are set further down (drills).
 const ENTITIES = {
-  "SAR Canada":    { dataset: "canada",    source: "CAD", defaultRate: 1.4 },
+  "SAR Canada":    { dataset: "canada",    source: "CAD", defaultRate: 1.4, revNote: "Unbilled > 0, ETD/ETA New on or before today − 3", costNote: "Unposted > 0, ETD/ETA New on or before today − 7" },
   "SAR USA":       { dataset: "usa",       source: "USD", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },
   "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true },   // air only for now, as the India Air Operations dashboard; INR only
   "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true },   // sea, same rules as STSPL air; INR only
