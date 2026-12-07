@@ -107,11 +107,12 @@ const evaDirection = (lob) => { const u = String(lob || "").toUpperCase(); retur
 // One row per estimatedvsactual job, as the Canada dashboard builds them (evaJobSummaries in its
 // mongo-batch.js): jobs without a direction are left out, and the period date is Job Date for
 // General jobs, otherwise ETD/ETA New › ETD/ETA › Job Date.
+const caLineCounts = (e) => !filled(e.financialLockDate) && filled(e.etdEta);
 async function canadaEvaJobs(db) {
   const rows = await db.collection(CA_EVA)
     .find({}, { projection: { _id: 0, jobNo: 1, unbilledRevenue: 1, unpostedCost: 1, unbilledCost: 1, lob: 1, lob2: 1, direction: 1,
                               etdEtaNew: 1, etdEta: 1, jobDate: 1, location: 1, jobOwner: 1, salesPerson: 1,
-                              operationLock: 1, operationLockDate: 1 } }).toArray();
+                              operationLock: 1, operationLockDate: 1, financialLockDate: 1 } }).toArray();
   const byJob = new Map();
   for (const e of rows) {
     const job = String(e.jobNo ?? "").trim();
@@ -124,22 +125,25 @@ async function canadaEvaJobs(db) {
             locked: filled(e.operationLock) || filled(e.operationLockDate) };   // caOpsLockDone, on the job's first line
       byJob.set(job, t);
     }
+    // Financial Lock done, or no ETD/ETA (Fallback) date → the line has no unbilled revenue and no unposted cost
+    if (!caLineCounts(e)) continue;
     t.rev  += toNum(e.unbilledRevenue);
     t.cost += toNum(filled(e.unpostedCost) ? e.unpostedCost : e.unbilledCost);
   }
-  // Revenue Not Billed only once the job's ETD/ETA New (› ETD/ETA › Job Date) is on or before today − 3, Cost Not
-  // Posted on or before today − 7 (calendar days in IST; the cut-off day itself counts)
+  // Revenue Not Billed only once the job's period date (ETD/ETA New › ETD/ETA › Job Date; Job Date first for General
+  // jobs) is on or before today − 3, Cost Not Posted on or before today − 7 (calendar days in IST; the cut-off day
+  // itself counts) — caEtdEtaNewAtLeastDaysAgo in the CA ops dashboard
   const today = istToday();
   const out = { fields: EVA_JOB_FIELDS, rows: [] };
   for (const [job, t] of byJob) {
     if (!t.direction) continue;
-    const day = calDay(t.etdEtaNew || t.etdEta || t.jobDate);
+    const period = t.direction === "General" ? (t.jobDate || t.etdEtaNew || t.etdEta) : (t.etdEtaNew || t.etdEta || t.jobDate);
+    const day = calDay(period);
     const due = (days) => day !== null && day <= today - days * 864e5;
     const [rev, cost] = [round2(t.rev), round2(t.cost)];
     out.rows.push([
       job, t.direction, t.lob2 || (t.direction === "General" ? "GEN" : "SEA " + t.direction.toUpperCase()),
-      t.location || "(No Branch)", t.jobOwner || t.salesPerson || "(Unknown)",
-      t.direction === "General" ? (t.jobDate || t.etdEtaNew || t.etdEta) : (t.etdEtaNew || t.etdEta || t.jobDate),
+      t.location || "(No Branch)", t.jobOwner || t.salesPerson || "(Unknown)", period,
       rev, cost, rev > 0 && due(3), cost > 0 && due(7), !!t.locked,
     ]);
   }
@@ -560,7 +564,8 @@ async function chargeLines(db, entity, body) {
   const filter = cost
     ? { jobNo: anyOf(ids), $or: [{ unpostedCost: { $gt: 0 } }, { unbilledCost: { $gt: 0 } }] }
     : { jobNo: anyOf(ids), unbilledRevenue: { $gt: 0 } };
-  const rows = await db.collection(CA_EVA).find(filter, { projection: projectionOf(CA_CHARGE_FIELDS) }).toArray();
+  const rows = (await db.collection(CA_EVA).find(filter, { projection: projectionOf(CA_CHARGE_FIELDS) }).toArray())
+    .filter(caLineCounts);   // Financial Lock done, or no ETD/ETA (Fallback) date → not unbilled / unposted
   for (const c of rows) {
     // Canada sheet naming: unbilledCost is the unposted cost
     if (!filled(c.unpostedCost)) c.unpostedCost = c.unbilledCost;
