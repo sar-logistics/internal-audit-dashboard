@@ -1,6 +1,6 @@
 // SAR Internal Audit Dashboard — data API (Vercel serverless function), read only.
 //
-//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "indonesia" | "thailand" | "stspl" | "stsplsea",
+//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "uae" | "indonesia" | "thailand" | "stspl" | "stsplsea",
 //                         refresh? }  (signed in) -> per-job rows
 //     { jobs:    { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, open, finPending, opsPending], rows },
 //       evaJobs: { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, unbilledRevenue, unpostedCost,
@@ -66,6 +66,8 @@ import { authenticate, sendError, HttpError, connectDb, mongoError } from "./mon
 const ENTITIES = {
   canada: { envs: ["CANADA_URI", "CA_MONGO_URI"], db: process.env.CA_MONGO_DB || "sar-ca-ops" },
   usa:    { envs: ["USA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.USA_MONGO_DB || "sar-usa-ops" },
+  // SAR UAE (the UAE ops dashboard, a copy of the USA one): falls back to USA_URI when on the same cluster
+  uae:    { envs: ["UAE_URI", "USA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.UAE_MONGO_DB || "sar-uae-ops" },
   indonesia: { envs: ["INDONESIA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.ID_MONGO_DB || "sar-id-ops" },
   thailand:  { envs: ["THAILAND_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.TH_MONGO_DB || "sar-th-ops" },
   stspl:     { envs: ["STSPL_AIR_URI"], db: process.env.STSPL_AIR_MONGO_DB || "sar-in-air-ops" },
@@ -196,6 +198,8 @@ async function canadaData(db) {
 // maps the charge lines' LOB to SEA|AIR|ROAD EXPORT|IMPORT; cur: the suffix of the charge lines' amount fields.
 const US_LIKE = {
   usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true },
+  // SAR UAE: the SAR USA rules over uae_ops_jobs / uae_ops_etdeta (sar-uae-ops); line amounts end in Aed
+  uae:   { jobs: ["uae_ops_jobs"], etdeta: "uae_ops_etdeta", cur: "Aed", gp: true },
   stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0 },
   stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, seaOps: true,
               jobKey: "shipmentNo", lineKey: "jobNo", lineLob: "lob", openByDay: true,

@@ -741,6 +741,7 @@
         <button type="button" data-co="SAR Canada" class="on">SAR Canada</button>
         <button type="button" data-co="SAR Thailand">SAR Thailand</button>
         <button type="button" data-co="SAR Indonesia">SAR Indonesia</button>
+        <button type="button" data-co="SAR UAE">SAR UAE</button>
       </div>
       <div class="tabs-actions">
         <div class="acct-wrap">
@@ -1073,6 +1074,7 @@ async function start() {
 const ENTITIES = {
   "SAR Canada":    { dataset: "canada",    source: "CAD", defaultRate: 1.4, revNote: "Unbilled > 0, ETD/ETA New on or before today − 3, FL not done", costNote: "Unposted > 0, ETD/ETA New on or before today − 7, FL not done" },
   "SAR USA":       { dataset: "usa",       source: "USD", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },
+  "SAR UAE":       { dataset: "uae",       source: "AED", defaultRate: 3.6725, revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },   // as the UAE ops dashboard (a copy of the USA one)
   "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true },   // air only for now, as the India Air Operations dashboard; INR only
   "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true },   // sea, same rules as STSPL air; INR only
   "SAR Indonesia": { dataset: "indonesia", source: "IDR", defaultRate: 17500, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },   // as the Indonesia ops dashboard
@@ -1685,6 +1687,12 @@ DRILLS_BY_DATASET.indonesia = {
   cost:  { kind: "cost", amtKey: "accrual",
            cols: colList("shipmentId:Job #;chargeCode:Charge;accrual:Accrual:n;cost:Cost:n;wip:WIP:n;revenue:Revenue:n;" + ID_WIP_TAIL + ID_WIP_REST) },
 };
+// SAR UAE: the SAR USA columns, with the ...Aed amounts of uae_ops_etdeta
+DRILLS_BY_DATASET.uae = {
+  ...DRILLS_BY_DATASET.usa,
+  rev:   { kind: "rev",  cols: usEvaCols("unbilledRevenue", "Unbilled Revenue", EVA_REV_AMTS, "Aed"), amtKey: "unbilledRevenue" },
+  cost:  { kind: "cost", cols: usEvaCols("unpostedCost", "Unposted Cost", EVA_COST_AMTS, "Aed"),     amtKey: "unpostedCost" },
+};
 // STSPL air: the SAR USA columns, with the ...Inr amounts of air_ops_etdeta
 DRILLS_BY_DATASET.stspl = {
   ...DRILLS_BY_DATASET.usa,
@@ -1717,6 +1725,7 @@ const US_COLS_GP = gpCols(["provisionalRevenueA", "billedRevenueC", "unbilledRev
 const CA_COLS_GP = gpCols(["provisionalRevenue", "billedRevenue", "unbilledRevenue", "provisionalCost", "postedCost",
   "unpostedCost", "provisionalProfit", "actualProfit"], COLS_TOTAL_JOBS);
 DRILLS_BY_DATASET.usa.gpLoss = DRILLS_BY_DATASET.usa.gpLow = DRILLS_BY_DATASET.usa.gpHigh = { kind: "jobs", cols: US_COLS_GP, gp: true };
+DRILLS_BY_DATASET.uae.gpLoss = DRILLS_BY_DATASET.uae.gpLow = DRILLS_BY_DATASET.uae.gpHigh = DRILLS_BY_DATASET.usa.gpLow;
 DRILLS_BY_DATASET.canada.gpLoss = DRILLS_BY_DATASET.canada.gpLow = DRILLS_BY_DATASET.canada.gpHigh = { kind: "jobs", cols: CA_COLS_GP, gp: true };
 // STSPL air / ocean: the SAR USA job and GP% columns (same job fields), with LOB in place of Direction
 const dirToLob = (cols) => cols.filter((c) => c.key !== "lob").map((c) => c.key === "direction" ? { key: "lob", label: "LOB" } : c);
