@@ -742,6 +742,7 @@
         <button type="button" data-co="SAR Thailand">SAR Thailand</button>
         <button type="button" data-co="SAR Indonesia">SAR Indonesia</button>
         <button type="button" data-co="SAR UAE">SAR UAE</button>
+        <button type="button" data-co="SAR Singapore (FF)">SAR Singapore (FF)</button>
       </div>
       <div class="tabs-actions">
         <div class="acct-wrap">
@@ -1079,6 +1080,7 @@ const ENTITIES = {
   "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true },   // sea, same rules as STSPL air; INR only
   "SAR Indonesia": { dataset: "indonesia", source: "IDR", defaultRate: 17500, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },   // as the Indonesia ops dashboard
   "SAR Thailand":  { dataset: "thailand",  source: "THB", defaultRate: 32.5, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },    // as the Thailand ops dashboard
+  "SAR Singapore (FF)": { dataset: "singapore", source: "SGD", defaultRate: 1.3, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },    // as the Singapore ops dashboard (a copy of the Thailand one)
 };
 let company = "SAR Canada";
 const ent = () => ENTITIES[company];
@@ -1107,8 +1109,8 @@ async function prefetchOthers() {
 }
 
 const fmtAmt = (n, locale = "en-US") => Number(n || 0).toLocaleString(locale, { maximumFractionDigits: 0 });   // amounts in whole numbers
-// Amounts are stored in each company's own currency (CAD, IDR, INR, THB, USD). They are shown in USD by default
-// at an exchange rate the viewer can change (1 USD = 1.4 CAD, 17,500 IDR, 32.5 THB to start), or in
+// Amounts are stored in each company's own currency (AED, CAD, IDR, INR, SGD, THB, USD). They are shown in USD by default
+// at an exchange rate the viewer can change (1 USD = 1.4 CAD, 17,500 IDR, 32.5 THB, 1.3 SGD to start), or in
 // the local currency. Each rate is remembered in this browser only. STSPL (localOnly) is shown in INR only.
 const rateKey = (cur) => cur === "CAD" ? "auditCadPerUsd" : `auditRate_${cur}`;
 const rates = {};
@@ -1736,6 +1738,7 @@ const dirToLob = (cols) => cols.filter((c) => c.key !== "lob").map((c) => c.key 
   d.gpLoss = d.gpLow = d.gpHigh = { kind: "jobs", cols: dirToLob(US_COLS_GP), gp: true };
 });
 DRILLS_BY_DATASET.thailand = DRILLS_BY_DATASET.indonesia;   // same columns in the Thailand ops dashboard
+DRILLS_BY_DATASET.singapore = DRILLS_BY_DATASET.indonesia;  // and in the Singapore one (a copy of Thailand)
 Object.values(DRILLS_BY_DATASET).forEach((d) => { d.fin = d.open; });   // Finance Pendency pop-ups: the Open Jobs columns
 const drills = () => DRILLS_BY_DATASET[ent().dataset];
 const KPI_VIEWS = {
