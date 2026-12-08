@@ -1,6 +1,6 @@
 // SAR Internal Audit Dashboard — data API (Vercel serverless function), read only.
 //
-//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "indonesia" | "thailand" | "stspl" | "stsplsea",
+//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "uae" | "indonesia" | "thailand" | "singapore" | "stspl" | "stsplsea",
 //                         refresh? }  (signed in) -> per-job rows
 //     { jobs:    { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, open, finPending, opsPending], rows },
 //       evaJobs: { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, unbilledRevenue, unpostedCost,
@@ -44,6 +44,8 @@
 //     WIP lines are in th_ops_wip. Amounts are in IDR.
 // SAR Thailand — the SAR Thailand Sea Ops dashboard has the same rules as Indonesia (database
 //   sar-th-ops; cross trade in th_ops_crosstrade). Amounts are in THB.
+// SAR Singapore (FF) — the Singapore ops dashboard is a copy of the Thailand one: the same rules and collection
+//   names, in database sar-sg-ops (SINGAPORE_URI, else THAILAND_URI's cluster). Amounts are in SGD.
 // Job Profitability (Indonesia / Thailand): GP% = Job Profit ÷ Total Income (recognized + unrecognized revenue
 //   + WIP). Job Profit is the job's jobProfit; Total Income is the job's own total (cross trade) or, for export /
 //   import jobs that don't carry it, the revenue + WIP of its th_ops_wip lines. Total Expense likewise: the job's
@@ -66,8 +68,12 @@ import { authenticate, sendError, HttpError, connectDb, mongoError } from "./mon
 const ENTITIES = {
   canada: { envs: ["CANADA_URI", "CA_MONGO_URI"], db: process.env.CA_MONGO_DB || "sar-ca-ops" },
   usa:    { envs: ["USA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.USA_MONGO_DB || "sar-usa-ops" },
+  // SAR UAE (the UAE ops dashboard, a copy of the USA one): falls back to USA_URI when on the same cluster
+  uae:    { envs: ["UAE_URI", "USA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.UAE_MONGO_DB || "sar-uae-ops" },
   indonesia: { envs: ["INDONESIA_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.ID_MONGO_DB || "sar-id-ops" },
   thailand:  { envs: ["THAILAND_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.TH_MONGO_DB || "sar-th-ops" },
+  // SAR Singapore (FF): the Singapore ops dashboard is a copy of the Thailand one, over sar-sg-ops
+  singapore: { envs: ["SINGAPORE_URI", "THAILAND_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.SG_MONGO_DB || "sar-sg-ops" },
   stspl:     { envs: ["STSPL_AIR_URI"], db: process.env.STSPL_AIR_MONGO_DB || "sar-in-air-ops" },
   stsplsea:  { envs: ["STSPL_OCEAN_URI", "STSPL_AIR_URI"], db: process.env.STSPL_OCEAN_MONGO_DB || "sar-in-sea-export-staging" },
 };
@@ -196,6 +202,8 @@ async function canadaData(db) {
 // maps the charge lines' LOB to SEA|AIR|ROAD EXPORT|IMPORT; cur: the suffix of the charge lines' amount fields.
 const US_LIKE = {
   usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true },
+  // SAR UAE: the SAR USA rules over uae_ops_jobs / uae_ops_etdeta (sar-uae-ops); line amounts end in Aed
+  uae:   { jobs: ["uae_ops_jobs"], etdeta: "uae_ops_etdeta", cur: "Aed", gp: true },
   stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0 },
   stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, seaOps: true,
               jobKey: "shipmentNo", lineKey: "jobNo", lineLob: "lob", openByDay: true,
@@ -374,6 +382,7 @@ async function usaData(db, entity) {
 const SEA_JOB_COLLECTIONS = {
   indonesia: ["th_ops_export", "th_ops_import", "id_ops_crosstrade"],
   thailand:  ["th_ops_export", "th_ops_import", "th_ops_crosstrade"],
+  singapore: ["th_ops_export", "th_ops_import", "th_ops_crosstrade"],   // same collection names, database sar-sg-ops
 };
 const ID_WIP = "th_ops_wip";
 const GP_INCOME = "totalIncomeRecognized+unrecognizedRev+wip";   // only the cross-trade collections carry these two
