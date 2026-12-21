@@ -54,7 +54,8 @@
 // Job Profitability (SAR USA, usa_ops_jobs; STSPL air / ocean, the same fields in their job collections; SAR Canada,
 //   ca_ops_* — same fields without the letter): financial lock done → income = Billed Revenue (C), expense = Posted
 //   Cost (G); not done → income = max(Provisional Revenue A, Unbilled Revenue D), expense = max(Provisional Cost E,
-//   Unposted Cost H). Profit = income − expense; gpBasis says which one was used.
+//   Unposted Cost H). SAR USA and SAR Canada (billedMax): not done → income = max(Provisional Revenue A, Billed
+//   Revenue C), expense = max(Provisional Cost E, Posted Cost G). Profit = income − expense; gpBasis says which one was used.
 // Financial Lock Pending: Indonesia / Thailand = job status is not CLS; the others = no financial lock date.
 // Operation Lock Pending = the job has no lock date.
 //
@@ -178,7 +179,7 @@ async function canadaJobs(db) {
       d.jobBranch || d.branch || d.location || "(No Branch)", d.operator || d.jobOwner || "(Unknown)",
       d.periodDate || d.jobDate || "",
       d.isOpen !== undefined ? !!d.isOpen : !filled(d.operationLockDate),
-      finPendingOf(d), opsPendingOf(d), ...usaGp(d, CA_GP_FIELDS),
+      finPendingOf(d), opsPendingOf(d), ...usaGp(d, CA_GP_FIELDS, true),
     ]);
   }
   return out;
@@ -201,7 +202,7 @@ async function canadaData(db) {
 // collections. jobKey / lineKey: the job number field of the jobs / charge lines (default shipmentId); lobOf
 // maps the charge lines' LOB to SEA|AIR|ROAD EXPORT|IMPORT; cur: the suffix of the charge lines' amount fields.
 const US_LIKE = {
-  usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true },
+  usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true, gpBilledMax: true },
   // SAR UAE: the SAR USA rules over uae_ops_jobs / uae_ops_etdeta (sar-uae-ops); line amounts end in Aed
   uae:   { jobs: ["uae_ops_jobs"], etdeta: "uae_ops_etdeta", cur: "Aed", gp: true },
   stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0 },
@@ -259,7 +260,7 @@ async function usaJobs(db, cfg) {
       (cfg.seaOps ? d.jobOwner : d.operator || d.jobOwner) || "(Unknown)",
       d.etdEtaNew || d.jobDate || "",
       cfg.openByDay ? isSeaOpen(d, today) : cfg.air ? isAirOpen(d, today) : !filled(d.operationLockDate), finPendingOf(d), opsPendingOf(d),
-      ...(cfg.gp ? usaGp(d) : []),
+      ...(cfg.gp ? usaGp(d, USA_GP_FIELDS, cfg.gpBilledMax) : []),
     ];
   }) };
 }
@@ -272,11 +273,14 @@ const CA_GP_FIELDS = { A: "provisionalRevenue", C: "billedRevenue", D: "unbilled
 const gpProjection = (f) => Object.fromEntries(Object.values(f).map((k) => [k, 1]));
 const USA_GP_PROJECTION = gpProjection(USA_GP_FIELDS);
 // [income, profit, expense, basis] for the GP% reports
-function usaGp(d, f = USA_GP_FIELDS) {
+// billedMax (SAR USA, SAR Canada): FL not done → max(Provisional, Billed) revenue − max(Provisional, Posted) cost;
+// otherwise max(Provisional, Unbilled) − max(Provisional, Unposted).
+function usaGp(d, f = USA_GP_FIELDS, billedMax = false) {
   const locked = !finPendingOf(d);
-  const income = locked ? toNum(d[f.C]) : Math.max(toNum(d[f.A]), toNum(d[f.D]));
-  const expense = locked ? toNum(d[f.G]) : Math.max(toNum(d[f.E]), toNum(d[f.H]));
-  return [round2(income), round2(income - expense), round2(expense), locked ? "Billed − Posted (FL done)" : "Provisional / Unbilled (FL not done)"];
+  const income = locked ? toNum(d[f.C]) : Math.max(toNum(d[f.A]), toNum(d[billedMax ? f.C : f.D]));
+  const expense = locked ? toNum(d[f.G]) : Math.max(toNum(d[f.E]), toNum(d[billedMax ? f.G : f.H]));
+  return [round2(income), round2(income - expense), round2(expense),
+          locked ? "Billed − Posted (FL done)" : billedMax ? "Provisional / Billed (FL not done)" : "Provisional / Unbilled (FL not done)"];
 }
 
 // One row per shipment and LOB in usa_ops_etdeta (groupEtdEtaByShipment in the USA dashboard):
