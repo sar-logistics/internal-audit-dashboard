@@ -62,7 +62,7 @@
 // Environment: CANADA_URI (cluster holding sar-ca-ops), USA_URI (sar-usa-ops), INDONESIA_URI
 // (sar-id-ops), THAILAND_URI (sar-th-ops), STSPL_AIR_URI (sar-in-air-ops), STSPL_OCEAN_URI
 // (sar-in-sea-export-staging, falling back to STSPL_AIR_URI on the same cluster); the others fall back to CANADA_URI when they are on the
-// same cluster. STSPL_CLEARANCE_URI (stspl-ccl-ops) also falls back to STSPL_AIR_URI. CA_ / USA_ / ID_ / TH_ / STSPL_AIR_ / STSPL_OCEAN_MONGO_DB rename the databases. A read-only Atlas user is enough.
+// same cluster. STSPL_CLEARANCE_URI (sar-in-ccl-ops) also falls back to STSPL_AIR_URI. CA_ / USA_ / ID_ / TH_ / STSPL_AIR_ / STSPL_OCEAN_MONGO_DB rename the databases. A read-only Atlas user is enough.
 
 import { authenticate, sendError, HttpError, connectDb, mongoError } from "./mongo.js";
 
@@ -78,7 +78,7 @@ const ENTITIES = {
   stspl:     { envs: ["STSPL_AIR_URI"], db: process.env.STSPL_AIR_MONGO_DB || "sar-in-air-ops" },
   stsplsea:  { envs: ["STSPL_OCEAN_URI", "STSPL_AIR_URI"], db: process.env.STSPL_OCEAN_MONGO_DB || "sar-in-sea-export-staging" },
   // STSPL Clearance: the STSPL Custom Clearance Ops dashboard (its MONGO_URI), else the STSPL air cluster
-  stsplccl:  { envs: ["STSPL_CLEARANCE_URI", "STSPL_AIR_URI"], db: process.env.STSPL_CLEARANCE_MONGO_DB || "stspl-ccl-ops" },
+  stsplccl:  { envs: ["STSPL_CLEARANCE_URI", "STSPL_AIR_URI"], db: process.env.STSPL_CLEARANCE_MONGO_DB || "sar-in-ccl-ops" },
 };
 const TTL_MS = 5 * 60 * 1000;
 
@@ -501,7 +501,7 @@ async function seaOpsData(db, entity) {
   return { jobs, evaJobs, dataRefreshedAt: { jobs: iso(newestId(jobDocs)), estimatedVsActual: iso(newestId(wip)) } };
 }
 
-// ---------------------------------------------------------------- STSPL Clearance (stspl-ccl-ops)
+// ---------------------------------------------------------------- STSPL Clearance (sar-in-ccl-ops)
 
 // Same rules as the STSPL Custom Clearance Ops dashboard. ccl_jobs = one record per job (CCL Import / Export, Air /
 // Sea), ccl_eva = Estimated Vs Actual, one record per job with its lines summed. Job Nos restart every financial
