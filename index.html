@@ -1736,7 +1736,7 @@ DRILLS_BY_DATASET.indonesia.gpLoss = DRILLS_BY_DATASET.indonesia.gpLow = DRILLS_
 const GP_LABELS = ["Provisional Revenue (A)", "Billed Revenue (C)", "Unbilled Revenue (D = A − C)", "Provisional Cost (E)",
   "Posted Cost (G)", "Unposted Cost (H = E − G)", "Provisional Profit (I = A − E)", "Actual Profit (J = C − G)"];
 // Revenue, Cost and GP: the income, expense and profit the GP% is worked out from (FL done: billed / posted /
-// billed − posted; else the provisional / unbilled and provisional / unposted maximums)
+// billed − posted; else the provisional / billed and provisional / posted maximums)
 const gpCols = (keys, jobCols) => [ID_COLS_GP[0], ...keys.map((key, i) => ({ key, label: GP_LABELS[i], num: true })),
   { key: "gpIncome", label: "Revenue", num: true }, { key: "gpExpense", label: "Cost", num: true },
   { key: "gpProfit", label: "GP", num: true },
@@ -1771,7 +1771,7 @@ DRILLS_BY_DATASET.stsplccl = {
            "unpostedCost:Unposted Cost:n;receivableFrom:Receivable From;payableTo:Payable To") },
 };
 DRILLS_BY_DATASET.stsplccl.gpLoss = DRILLS_BY_DATASET.stsplccl.gpLow = DRILLS_BY_DATASET.stsplccl.gpHigh = { kind: "jobs", gp: true, cols: [
-  ...colList("jobNo:Job No;gpBasis:GP Basis;gpIncome:Revenue:n;gpExpense:Cost:n;gpProfit:GP:n"), ID_COLS_GP.find((c) => c.pct),
+  ...colList("jobNo:Job No;provRevenue:Provisional Revenue:n;billedRevenue:Billed Revenue:n;estCost:Provisional Cost (Estimated):n;postedCost:Posted Cost:n;gpBasis:GP Basis;gpIncome:Revenue:n;gpExpense:Cost:n;gpProfit:GP:n"), ID_COLS_GP.find((c) => c.pct),
   ...CCL_COLS_JOBS.slice(1)] };
 DRILLS_BY_DATASET.thailand = DRILLS_BY_DATASET.indonesia;   // same columns in the Thailand ops dashboard
 DRILLS_BY_DATASET.singapore = DRILLS_BY_DATASET.indonesia;  // and in the Singapore one (a copy of Thailand)
