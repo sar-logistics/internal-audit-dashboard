@@ -1038,10 +1038,23 @@ function onCredential(resp) {
   start();
 }
 
+// Reads are sent once more after a dropped connection or a gateway error (502-504). Saves never are, so
+// nothing is stored twice.
+const API_READS = ["me", "users", "checklist", "tickets"];
+async function fetchRetry(path, options, retry = true) {
+  try {
+    const r = await fetch(path, options);
+    if (!retry || ![502, 503, 504].includes(r.status)) return r;
+  } catch (e) { if (!retry) throw e; }
+  await new Promise((ok) => setTimeout(ok, 1000));
+  return fetch(path, options);
+}
+
 async function api(path, body) {
   const token = getToken();
   if (!token) { showLogin("Your sign-in expired. Please sign in again."); throw new Error("signed out"); }
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) });
+  const r = await fetchRetry(path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) },
+    path === "/api/mongo-batch" || API_READS.includes(body?.dataset));
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) { showLogin(data.error || "Please sign in again."); throw new Error("signed out"); }
   if (r.status === 403 && data.code === "no_access") { showLogin(data.error || "This Google account doesn't have access."); throw new Error("no access"); }
@@ -2713,7 +2726,7 @@ $("signOut").onclick = () => { acctOpen(false); try { google.accounts.id.disable
 
 (async () => {
   fetch("/api/mongo-batch?warm=1").catch(() => {});   // wakes the data function and opens its database connections before sign-in
-  try { googleClientId = (await (await fetch("/api/mongo?config=1")).json()).googleClientId; } catch {}
+  try { googleClientId = (await (await fetchRetry("/api/mongo?config=1")).json()).googleClientId; } catch {}
   try { sessionStorage.removeItem("auditIdToken"); } catch {}   // drop a token saved by the earlier build
   // Opened from the SAR Systems Hub: api/sso-verify.js left a session token of this dashboard in this tab,
   // so no Google button. It stays for this tab only (reloads keep you signed in) until it runs out or you sign out.

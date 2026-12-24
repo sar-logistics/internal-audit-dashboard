@@ -67,17 +67,38 @@ export async function connectDb(envNames, dbName) {
     throw new HttpError(500, `${envName} must start with mongodb+srv:// (it starts with "${uri.slice(0, 6)}…").`);
   }
   if (/<\s*(db_)?password\s*>/i.test(uri)) throw new HttpError(500, `${envName} still has the <PASSWORD> placeholder: put the real password in its place.`);
-  if (!g._auditMongo.has(uri)) {
-    const p = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 3 }).connect();
-    p.catch(() => g._auditMongo.delete(uri));
-    g._auditMongo.set(uri, p);
+  try {
+    return (await openClient(uri)).db(dbName);
+  } catch (err) {
+    if (!isTransient(err)) throw mongoError(err, envName, dbName);
+    console.warn("mongo: connection failed, trying once more:", err.message);
   }
   try {
-    return (await g._auditMongo.get(uri)).db(dbName);
+    return (await openClient(uri)).db(dbName);
   } catch (err) {
     throw mongoError(err, envName, dbName);
   }
 }
+
+// The shared client for a connection string. A failed one is dropped, so the next call starts afresh.
+function openClient(uri) {
+  if (!g._auditMongo.has(uri)) {
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 3 });
+    const p = client.connect();
+    g._auditMongo.set(uri, p);
+    p.catch(() => {
+      if (g._auditMongo.get(uri) === p) g._auditMongo.delete(uri);
+      client.close().catch(() => {});
+    });
+  }
+  return g._auditMongo.get(uri);
+}
+
+// Worth a second try: timeouts and dropped sockets. They happen when Vercel pauses the function while a
+// connection is still opening. A wrong password or address is not retried.
+const isTransient = (err) => !/authentication failed|bad auth|ENOTFOUND|querySrv/i.test(String(err && err.message))
+  && (/^Mongo(ServerSelection|Network|NetworkTimeout)Error$/.test(String(err && err.name))
+      || /timed out|ECONNRESET|socket/i.test(String(err && err.message)));
 
 // Turns a MongoDB driver error into a message that says what to fix (no secrets in it).
 export function mongoError(err, envName, dbName) {
@@ -88,7 +109,7 @@ export function mongoError(err, envName, dbName) {
   if (/authentication failed|bad auth/i.test(m)) return new HttpError(500, `Database sign-in failed: check the user name and password in ${envName}.`);
   if (/not authorized on|unauthorized/i.test(m)) return new HttpError(500, `The database user in ${envName} can't use ${dbName}: give it the right role on ${dbName}.`);
   if (/unescaped characters|must be escaped|percent-encoded/i.test(m)) return new HttpError(500, `The password in ${envName} has special characters (@ : / ? # %) that must be URL-encoded, e.g. @ → %40.`);
-  if (/Server selection timed out|ENOTFOUND|ECONNREFUSED|querySrv|whitelist/i.test(m)) return new HttpError(500, `Can't reach the database: check the cluster address in ${envName} and that Atlas Network Access allows Vercel (0.0.0.0/0).`);
+  if (/Server selection timed out|secureConnect|ENOTFOUND|ECONNREFUSED|querySrv|whitelist/i.test(m)) return new HttpError(500, `Can't reach the database: check the cluster address in ${envName} and that Atlas Network Access allows Vercel (0.0.0.0/0).`);
   if (name === "MongoParseError" || name === "MongoAPIError") return new HttpError(500, `${envName} can't be read: ` + m.slice(0, 200));
   return new HttpError(500, "Database error: " + m.slice(0, 200));
 }
