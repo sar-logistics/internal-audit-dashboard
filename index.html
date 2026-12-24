@@ -737,6 +737,7 @@
       <div class="company-tabs" id="companyTabs">
         <button type="button" data-co="STSPL">STSPL - Air</button>
         <button type="button" data-co="STSPL - Ocean">STSPL - Ocean</button>
+        <button type="button" data-co="STSPL - Clearance">STSPL - Clearance</button>
         <button type="button" data-co="SAR USA">SAR USA</button>
         <button type="button" data-co="SAR Canada" class="on">SAR Canada</button>
         <button type="button" data-co="SAR UAE">SAR UAE</button>
@@ -1091,6 +1092,8 @@ const ENTITIES = {
   "SAR UAE":       { dataset: "uae",       source: "AED", defaultRate: 3.6725, revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },   // as the UAE ops dashboard (a copy of the USA one)
   "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true },   // air only for now, as the India Air Operations dashboard; INR only
   "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true },   // sea, same rules as STSPL air; INR only
+  // as the STSPL Custom Clearance Ops dashboard; totalByJobDate: Total Jobs Created goes by Job Date, the rest by ATA/ATD
+  "STSPL - Clearance": { dataset: "stsplccl", source: "INR", localOnly: true, since: [2026, 3], totalByJobDate: true, openNote: "ATA/ATD on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ATA/ATD on or before today − 3", costNote: "Unposted > 0, ATA/ATD on or before today − 7", costLock: true },
   "SAR Indonesia": { dataset: "indonesia", source: "IDR", defaultRate: 17500, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },   // as the Indonesia ops dashboard
   "SAR Thailand":  { dataset: "thailand",  source: "THB", defaultRate: 32.5, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },    // as the Thailand ops dashboard
   "SAR Singapore (FF)": { dataset: "singapore", source: "SGD", defaultRate: 1.3, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },    // as the Singapore ops dashboard (a copy of the Thailand one)
@@ -1213,7 +1216,7 @@ const REPORTS = {
 // GP% per job (null when the company has no GP data yet or the job has no income)
 const gpPctOf = (r) => typeof r.gpIncome === "number" && r.gpIncome > 0 ? r.gpProfit / r.gpIncome * 100 : null;
 let lobPick = "";   // the LOB picked on any report or on Status; every page uses it when that company has the LOB
-const bt = { jobs: [], eva: [], flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
+const bt = { jobs: [], jobsByJobDate: null, eva: [], flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
 
 function parseDay(v) {
   if (!v) return null;
@@ -1288,11 +1291,12 @@ function lobLabel(lob, direction) {
   return direction ? `${mode} ${direction}` : mode;
 }
 
-function unpack(set) {
-  const f = set?.fields || [];
+// dicts (STSPL Clearance): repeated text comes as a number into dicts[field]
+function unpack(set, dateKey = "periodDate") {
+  const f = set?.fields || [], dicts = set?.dicts || {};
   return (set?.rows || []).map((a) => {
-    const r = {}; f.forEach((k, i) => { r[k] = a[i]; });
-    const d = parseDay(r.periodDate);
+    const r = {}; f.forEach((k, i) => { r[k] = dicts[k] ? dicts[k][a[i]] : a[i]; });
+    const d = parseDay(r[dateKey]);
     Object.assign(r, d ? periodKeys(d) : { day: null, wk: null, fk: null, mk: null, yk: null });
     r.lobLabel = lobLabel(r.lob, r.direction);
     r.gpPct = gpPctOf(r);
@@ -1307,6 +1311,7 @@ function setBranchData(jobs, evaJobs) {
   const start = sinceDate(), from = start ? dayNum(start) : null;
   const keep = (rows) => from === null ? rows : rows.filter((r) => r.day !== null && r.day >= from);
   bt.jobs = keep(unpack(jobs));
+  bt.jobsByJobDate = ent().totalByJobDate ? keep(unpack(jobs, "jobDate")) : null;
   bt.eva = keep(unpack(evaJobs));
   const all = [...bt.jobs, ...bt.eva];
   fillPeriodPickers(true);
@@ -1414,7 +1419,8 @@ function inFilters(pool, report = bt.report) {
   // (STSPL ocean sends a separate costLocked for Cost Not Posted)
   const locked = lockOn(report) ? (pool === "jobs" ? (r) => !r.opsPending
                                    : report === "cost" ? (r) => !!(r.costLocked ?? r.opsLocked) : (r) => !!r.opsLocked) : () => true;
-  return bt[pool].filter((r) => r[prop] !== null && r[prop] >= lo && r[prop] <= hi && (!lob || r.lobLabel === lob) && locked(r));
+  const rows = pool === "jobs" && report === "total" && bt.jobsByJobDate || bt[pool];
+  return rows.filter((r) => r[prop] !== null && r[prop] >= lo && r[prop] <= hi && (!lob || r.lobLabel === lob) && locked(r));
 }
 function filterLabel() {
   const { short, lob } = filterState();
@@ -1750,6 +1756,23 @@ const dirToLob = (cols) => cols.filter((c) => c.key !== "lob").map((c) => c.key 
   d.open = { kind: "jobs", cols: dirToLob(US_COLS_OPEN_JOBS) };
   d.gpLoss = d.gpLow = d.gpHigh = { kind: "jobs", cols: dirToLob(US_COLS_GP), gp: true };
 });
+// STSPL Clearance: the Custom Clearance Ops dashboard's columns, one row per job in every pop-up
+const CCL_COLS_JOBS = colList("jobNo:Job No;jobDate:Job Date:d;lob:LOB;location:Location;customHouse:Custom House;customer:Customer;" +
+  "jobOwner:Job Owner;beSbNo:BE/SB No;beSbDate:BE/SB Date;masterNo:Master No;houseNo:House No;etdEtaNew:ATA/ATD:d;" +
+  "opsLockDate:Ops Lock Date:d;finLockDate:Financial Lock Date:d");
+const CCL_EVA_BASE = "jobNo:Job No;jobDate:Job Date:d;lob:LOB;location:Location;jobOwner:Job Owner;customer:Customer;" +
+  "organization:Organization;etdEtaNew:ATA/ATD:d;evaOpsLock:Ops Lock:d;evaFinLock:Financial Lock:d;";
+DRILLS_BY_DATASET.stsplccl = {
+  total: { kind: "jobs", cols: CCL_COLS_JOBS },
+  open:  { kind: "jobs", cols: CCL_COLS_JOBS },
+  rev:   { kind: "jobs", amtKey: "unbilledRevenue", cols: colList(CCL_EVA_BASE + "estRevenue:Estimated Revenue:n;bookedRevenue:Booked Revenue:n;" +
+           "unbilledRevenue:Unbilled Revenue:n;receivableFrom:Receivable From;payableTo:Payable To") },
+  cost:  { kind: "jobs", amtKey: "unpostedCost", cols: colList(CCL_EVA_BASE + "estCost:Estimated Cost:n;bookedCost:Booked Cost:n;" +
+           "unpostedCost:Unposted Cost:n;receivableFrom:Receivable From;payableTo:Payable To") },
+};
+DRILLS_BY_DATASET.stsplccl.gpLoss = DRILLS_BY_DATASET.stsplccl.gpLow = DRILLS_BY_DATASET.stsplccl.gpHigh = { kind: "jobs", gp: true, cols: [
+  ...colList("jobNo:Job No;gpBasis:GP Basis;gpIncome:Revenue:n;gpExpense:Cost:n;gpProfit:GP:n"), ID_COLS_GP.find((c) => c.pct),
+  ...CCL_COLS_JOBS.slice(1)] };
 DRILLS_BY_DATASET.thailand = DRILLS_BY_DATASET.indonesia;   // same columns in the Thailand ops dashboard
 DRILLS_BY_DATASET.singapore = DRILLS_BY_DATASET.indonesia;  // and in the Singapore one (a copy of Thailand)
 Object.values(DRILLS_BY_DATASET).forEach((d) => { d.fin = d.open; });   // Finance Pendency pop-ups: the Open Jobs columns
@@ -1827,7 +1850,7 @@ async function openDrill(title, drill, summaryRows, subtitle) {
         const no = String(r.jobNo ?? "").trim();
         if (found.has(no) && no) return;
         if (no) found.add(no);
-        km.rows.push({ shipmentId: no || "(no job number)", etdEtaNew: r.periodDate || "", location: r.branch || "", jobOwner: r.jobOwner || "",
+        km.rows.push({ shipmentId: no || "(no job number)", jobNo: no.split("|")[0], etdEtaNew: r.periodDate || "", location: r.branch || "", jobOwner: r.jobOwner || "",
                        lob: r.lob || "", direction: r.direction || "", gpIncome: r.gpIncome, gpExpense: r.gpExpense, gpProfit: r.gpProfit,
                        gpPct: r.gpPct, gpBasis: r.gpBasis });
       });

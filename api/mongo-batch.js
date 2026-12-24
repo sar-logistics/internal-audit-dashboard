@@ -1,6 +1,6 @@
 // SAR Internal Audit Dashboard — data API (Vercel serverless function), read only.
 //
-//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "uae" | "indonesia" | "thailand" | "singapore" | "stspl" | "stsplsea",
+//   POST /api/mongo-batch  { dataset: "canada" | "usa" | "uae" | "indonesia" | "thailand" | "singapore" | "stspl" | "stsplsea" | "stsplccl",
 //                         refresh? }  (signed in) -> per-job rows
 //     { jobs:    { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, open, finPending, opsPending], rows },
 //       evaJobs: { fields: [jobNo, direction, lob, branch, jobOwner, periodDate, unbilledRevenue, unpostedCost,
@@ -62,7 +62,7 @@
 // Environment: CANADA_URI (cluster holding sar-ca-ops), USA_URI (sar-usa-ops), INDONESIA_URI
 // (sar-id-ops), THAILAND_URI (sar-th-ops), STSPL_AIR_URI (sar-in-air-ops), STSPL_OCEAN_URI
 // (sar-in-sea-export-staging, falling back to STSPL_AIR_URI on the same cluster); the others fall back to CANADA_URI when they are on the
-// same cluster. CA_ / USA_ / ID_ / TH_ / STSPL_AIR_ / STSPL_OCEAN_MONGO_DB rename the databases. A read-only Atlas user is enough.
+// same cluster. STSPL_CLEARANCE_URI (stspl-ccl-ops) also falls back to STSPL_AIR_URI. CA_ / USA_ / ID_ / TH_ / STSPL_AIR_ / STSPL_OCEAN_MONGO_DB rename the databases. A read-only Atlas user is enough.
 
 import { authenticate, sendError, HttpError, connectDb, mongoError } from "./mongo.js";
 
@@ -77,6 +77,8 @@ const ENTITIES = {
   singapore: { envs: ["SINGAPORE_URI", "THAILAND_URI", "CANADA_URI", "CA_MONGO_URI"], db: process.env.SG_MONGO_DB || "sar-sg-ops" },
   stspl:     { envs: ["STSPL_AIR_URI"], db: process.env.STSPL_AIR_MONGO_DB || "sar-in-air-ops" },
   stsplsea:  { envs: ["STSPL_OCEAN_URI", "STSPL_AIR_URI"], db: process.env.STSPL_OCEAN_MONGO_DB || "sar-in-sea-export-staging" },
+  // STSPL Clearance: the STSPL Custom Clearance Ops dashboard (its MONGO_URI), else the STSPL air cluster
+  stsplccl:  { envs: ["STSPL_CLEARANCE_URI", "STSPL_AIR_URI"], db: process.env.STSPL_CLEARANCE_MONGO_DB || "stspl-ccl-ops" },
 };
 const TTL_MS = 5 * 60 * 1000;
 
@@ -499,6 +501,108 @@ async function seaOpsData(db, entity) {
   return { jobs, evaJobs, dataRefreshedAt: { jobs: iso(newestId(jobDocs)), estimatedVsActual: iso(newestId(wip)) } };
 }
 
+// ---------------------------------------------------------------- STSPL Clearance (stspl-ccl-ops)
+
+// Same rules as the STSPL Custom Clearance Ops dashboard. ccl_jobs = one record per job (CCL Import / Export, Air /
+// Sea), ccl_eva = Estimated Vs Actual, one record per job with its lines summed. Job Nos restart every financial
+// year, so a job is Job No + Job Date (+ direction), and that is its jobNo here ("123|2026-04-05|Export").
+//   ATA/ATD (the period date) = the EvA ATA/ATD Fallback › Job Date. Total Jobs Created goes by Job Date instead
+//   (jobDate, totalByJobDate in the page).
+//   Open Jobs = no Operation Lock Date and ATA/ATD on or before today − 7.
+//   Revenue Not Billed = EvA unbilled > 0 and ATA/ATD on or before today − 3; Cost Not Posted = EvA unposted > 0 and
+//   on or before today − 7; Require Ops Lock = the EvA record's Operation Lock date.
+// The clearance dashboard has no GP report. GP% here: financial lock done → Billed Revenue, and Billed Revenue −
+// Actual Profit as the posted cost (J = C − G); not done → the EvA estimated revenue and estimated cost (or the
+// unbilled / unposted amount when higher), and no GP% for a job that isn't in EvA. Amounts are in INR.
+const CCL_JOBS = "ccl_jobs", CCL_EVA = "ccl_eva", CCL_STAMPS = ["Import", "Export", "EvA"];
+const CCL_FROM = "2026-04-01";   // the page shows STSPL from April 2026; older jobs aren't sent
+const cclDay = (v) => String(v ?? "").slice(0, 10);
+const cclKey = (d) => String(d.jobNo ?? "").trim() + "|" + cclDay(d.jobDate);
+const cclId = (d) => cclKey(d) + "|" + d.direction;
+const cclAta = (d, e) => cclDay(e && e.ataAtdFallback) || cclDay(d.jobDate);
+const cclLob = (d) => `${d.mode} ${d.direction}`.toUpperCase();   // "AIR EXPORT", like the other companies
+const cclShown = (d) => filled(d.jobNo) && filled(d.jobDate) && /^(Export|Import)$/.test(d.direction) && /^(Air|Sea)$/.test(d.mode);
+const localDay = (day) => day ? day + "T00:00:00" : "";   // read as that day in any time zone
+
+function cclGp(d, e) {
+  let income, expense, basis;
+  if (filled(d.finLockDate)) {
+    income = toNum(d.billedRevenue); expense = income - toNum(d.actualProfit); basis = "Billed − Posted (FL done)";
+  } else if (e) {
+    income = Math.max(toNum(e.estRevenue), toNum(e.unbilledRevenue)); expense = Math.max(toNum(e.estCost), toNum(e.unpostedCost));
+    basis = "Estimated (FL not done)";
+  } else return [null, null, null, ""];
+  return [round2(income), round2(income - expense), round2(expense), basis];
+}
+
+// Repeated text is sent as a number into dicts[field], which keeps the answer under Vercel's 4.5 MB limit
+function withDicts(set, names) {
+  const dicts = {};
+  for (const name of names) {
+    const c = set.fields.indexOf(name), seen = new Map(), list = dicts[name] = [];
+    for (const row of set.rows) {
+      if (!seen.has(row[c])) { seen.set(row[c], list.length); list.push(row[c]); }
+      row[c] = seen.get(row[c]);
+    }
+  }
+  return { ...set, dicts };
+}
+
+async function cclRefreshedAt(db) {
+  const stamps = await db.collection("_meta").find({ _id: { $in: CCL_STAMPS.map((n) => "lastPush_" + n) } }).toArray();
+  return Object.fromEntries(stamps.map((s) => [s._id.slice(9), timeOf(s.updatedAt)]).filter(([, t]) => t !== null));
+}
+
+async function cclData(db) {
+  const [docs, evas, at] = await Promise.all([
+    db.collection(CCL_JOBS).find({}, { projection: projectionOf(["jobNo", "direction", "mode", "jobDate", "opsLockDate", "finLockDate",
+      "location", "jobOwner", "billedRevenue", "actualProfit"]) }).toArray(),
+    db.collection(CCL_EVA).find({}, { projection: projectionOf(["jobNo", "jobDate", "ataAtdFallback", "opsLockDate", "unbilledRevenue",
+      "unpostedCost", "estRevenue", "estCost"]) }).toArray(),
+    cclRefreshedAt(db),
+  ]);
+  if (!docs.length) throw new HttpError(500, "No clearance jobs found. Set STSPL_CLEARANCE_URI to the Custom Clearance dashboard's connection string (its MONGO_URI).");
+  const evaOf = new Map(evas.map((e) => [cclKey(e), e]));
+  const today = istToday();
+  const jobs = { fields: [...JOB_FIELDS, "gpIncome", "gpProfit", "gpExpense", "gpBasis", "jobDate"], rows: [] };
+  const evaJobs = { fields: EVA_JOB_FIELDS, rows: [] };
+  for (const d of docs) {
+    if (!cclShown(d)) continue;
+    const e = evaOf.get(cclKey(d)), ata = cclAta(d, e), jobDate = cclDay(d.jobDate);
+    if (ata < CCL_FROM && jobDate < CCL_FROM) continue;
+    const day = calDay(ata), due = (days) => day !== null && day <= today - days * 864e5;
+    const base = [cclId(d), d.direction, cclLob(d), String(d.location || "").trim() || "(No Branch)", String(d.jobOwner || "").trim() || "(Unknown)",
+                  localDay(ata)];
+    const opsPending = !filled(d.opsLockDate);
+    jobs.rows.push([...base, opsPending && due(7), !filled(d.finLockDate), opsPending, ...cclGp(d, e), localDay(jobDate)]);
+    const rev = round2(toNum(e && e.unbilledRevenue)), cost = round2(toNum(e && e.unpostedCost));
+    evaJobs.rows.push([...base, rev, cost, rev > 0 && due(3), cost > 0 && due(7), !!e && filled(e.opsLockDate)]);
+  }
+  const iso = (...t) => { const ok = t.filter(Boolean); return ok.length ? new Date(Math.max(...ok)).toISOString() : ""; };
+  const text = ["direction", "lob", "branch", "jobOwner"];
+  return { jobs: withDicts(jobs, [...text, "gpBasis"]), evaJobs: withDicts(evaJobs, text),
+           dataRefreshedAt: { jobs: iso(at.Import, at.Export), estimatedVsActual: iso(at.EvA) } };
+}
+
+// Every clearance pop-up lists one row per job: the job's record with its EvA amounts
+async function cclDetails(db, ids) {
+  const want = new Set(ids), nos = anyOf([...new Set(ids.map((i) => i.split("|")[0]))]);
+  const [docs, evas] = await Promise.all([
+    db.collection(CCL_JOBS).find({ jobNo: nos }, { projection: projectionOf(["jobNo", "direction", "mode", "jobDate", "opsLockDate", "finLockDate",
+      "location", "customHouse", "customer", "jobOwner", "beSbNo", "beSbDate", "masterNo", "houseNo", "provRevenue", "billedRevenue", "actualProfit"]) }).toArray(),
+    db.collection(CCL_EVA).find({ jobNo: nos }, { projection: projectionOf(["jobNo", "jobDate", "ataAtdFallback", "opsLockDate", "finLockDate",
+      "organization", "receivableFrom", "payableTo", "estRevenue", "bookedRevenue", "unbilledRevenue", "estCost", "bookedCost", "unpostedCost"]) }).toArray(),
+  ]);
+  const evaOf = new Map(evas.map((e) => [cclKey(e), e]));
+  return { rows: docs.filter((d) => want.has(cclId(d))).map((d) => {
+    const { jobNo, jobDate, ataAtdFallback, opsLockDate, finLockDate, ...amounts } = evaOf.get(cclKey(d)) || {};
+    return { ...amounts, ...d, shipmentId: cclId(d), jobNo: String(d.jobNo).trim(), lob: titleCase(cclLob(d)),
+             jobDate: localDay(cclDay(d.jobDate)), etdEtaNew: localDay(cclAta(d, { ataAtdFallback })),
+             opsLockDate: localDay(cclDay(d.opsLockDate)), finLockDate: localDay(cclDay(d.finLockDate)),
+             evaOpsLock: localDay(cclDay(opsLockDate)), evaFinLock: localDay(cclDay(finLockDate)) };
+  }) };
+}
+
 // ---------------------------------------------------------------- pop-up details
 
 // Detail rows for the pop-ups, fetched only when one is opened (same columns as each ops dashboard's
@@ -541,6 +645,7 @@ const anyOf = (ids) => ({ $in: [...ids, ...ids.filter((j) => /^\d+$/.test(j)).ma
 async function jobDetails(db, entity, body) {
   const ids = jobIds(body);
   if (!ids.length) return { rows: [] };
+  if (entity === "stsplccl") return cclDetails(db, ids);
   const cfg = US_LIKE[entity] || {}, key = jobKeyOf(cfg);
   const names = cfg.jobs || SEA_JOB_COLLECTIONS[entity] || CA_JOB_COLLECTIONS;
   const fields = SEA_JOB_COLLECTIONS[entity] ? ID_JOB_DETAIL_FIELDS : [...JOB_DETAIL_FIELDS, key];
@@ -599,7 +704,9 @@ async function entityRefreshedAt(entity) {
   };
   const timeOf = (v) => { const t = new Date(v).getTime(); return isNaN(t) ? null : t; };
   let times;
-  if (entity === "canada") {
+  if (entity === "stsplccl") {
+    times = Object.values(await cclRefreshedAt(db));
+  } else if (entity === "canada") {
     times = await Promise.all([...CA_JOB_COLLECTIONS, CA_EVA].map(async (name) => {
       const d = await db.collection(name).find({ syncedAt: { $exists: true } }, { projection: { _id: 0, syncedAt: 1 } })
         .sort({ syncedAt: -1 }).limit(1).next();
@@ -670,7 +777,7 @@ export default async function handler(req, res) {
     const hit = cache.get(entity);
     if (body.refresh || !hit || Date.now() - hit.at > TTL_MS) {
       const db = await dbP;
-      const data = US_LIKE[entity] ? await usaData(db, entity) : SEA_JOB_COLLECTIONS[entity] ? await seaOpsData(db, entity) : await canadaData(db);
+      const data = entity === "stsplccl" ? await cclData(db) : US_LIKE[entity] ? await usaData(db, entity) : SEA_JOB_COLLECTIONS[entity] ? await seaOpsData(db, entity) : await canadaData(db);
       cache.set(entity, { payload: { ...data, builtAt: new Date().toISOString() }, at: Date.now() });
     }
     return res.status(200).json(cache.get(entity).payload);
