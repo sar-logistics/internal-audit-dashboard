@@ -54,7 +54,7 @@
 // Job Profitability (SAR USA, usa_ops_jobs; STSPL air / ocean, the same fields in their job collections; SAR Canada,
 //   ca_ops_* — same fields without the letter): financial lock done → income = Billed Revenue (C), expense = Posted
 //   Cost (G); not done → income = max(Provisional Revenue A, Unbilled Revenue D), expense = max(Provisional Cost E,
-//   Unposted Cost H). SAR USA and SAR Canada (billedMax): not done → income = max(Provisional Revenue A, Billed
+//   Unposted Cost H). SAR USA, SAR Canada and STSPL (billedMax): not done → income = max(Provisional Revenue A, Billed
 //   Revenue C), expense = max(Provisional Cost E, Posted Cost G). Profit = income − expense; gpBasis says which one was used.
 // Financial Lock Pending: Indonesia / Thailand = job status is not CLS; the others = no financial lock date.
 // Operation Lock Pending = the job has no lock date.
@@ -207,8 +207,8 @@ const US_LIKE = {
   usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true, gpBilledMax: true },
   // SAR UAE: the SAR USA rules over uae_ops_jobs / uae_ops_etdeta (sar-uae-ops); line amounts end in Aed
   uae:   { jobs: ["uae_ops_jobs"], etdeta: "uae_ops_etdeta", cur: "Aed", gp: true },
-  stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0 },
-  stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, seaOps: true,
+  stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, gpBilledMax: true, revDays: 0 },
+  stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, gpBilledMax: true, seaOps: true,
               jobKey: "shipmentNo", lineKey: "jobNo", lineLob: "lob", openByDay: true,
               lobOf: { "FFWD SEA EXP": "SEA EXPORT", "FFWD SEA IMP": "SEA IMPORT" } },
 };
@@ -275,7 +275,7 @@ const CA_GP_FIELDS = { A: "provisionalRevenue", C: "billedRevenue", D: "unbilled
 const gpProjection = (f) => Object.fromEntries(Object.values(f).map((k) => [k, 1]));
 const USA_GP_PROJECTION = gpProjection(USA_GP_FIELDS);
 // [income, profit, expense, basis] for the GP% reports
-// billedMax (SAR USA, SAR Canada): FL not done → max(Provisional, Billed) revenue − max(Provisional, Posted) cost;
+// billedMax (SAR USA, SAR Canada, STSPL air / ocean): FL not done → max(Provisional, Billed) revenue − max(Provisional, Posted) cost;
 // otherwise max(Provisional, Unbilled) − max(Provisional, Unposted).
 function usaGp(d, f = USA_GP_FIELDS, billedMax = false) {
   const locked = !finPendingOf(d);
@@ -511,9 +511,10 @@ async function seaOpsData(db, entity) {
 //   Open Jobs = no Operation Lock Date and ATA/ATD on or before today − 7.
 //   Revenue Not Billed = EvA unbilled > 0 and ATA/ATD on or before today − 3; Cost Not Posted = EvA unposted > 0 and
 //   on or before today − 7; Require Ops Lock = the EvA record's Operation Lock date.
-// The clearance dashboard has no GP report. GP% here: financial lock done → Billed Revenue, and Billed Revenue −
-// Actual Profit as the posted cost (J = C − G); not done → the EvA estimated revenue and estimated cost (or the
-// unbilled / unposted amount when higher), and no GP% for a job that isn't in EvA. Amounts are in INR.
+// The clearance dashboard has no GP report; GP% here follows the other STSPL tabs: financial lock done → Billed
+// Revenue − Posted Cost; not done → max(Provisional, Billed) revenue − max(Provisional, Posted) cost. Its database
+// has no cost columns on the jobs: Posted Cost = Billed Revenue − Actual Profit (J = C − G), Provisional Cost = the
+// EvA estimated cost, so a not-locked job that isn't in EvA has no GP%. Amounts are in INR.
 const CCL_JOBS = "ccl_jobs", CCL_EVA = "ccl_eva", CCL_STAMPS = ["Import", "Export", "EvA"];
 const CCL_FROM = "2026-04-01";   // the page shows STSPL from April 2026; older jobs aren't sent
 const cclDay = (v) => String(v ?? "").slice(0, 10);
@@ -524,15 +525,14 @@ const cclLob = (d) => `${d.mode} ${d.direction}`.toUpperCase();   // "AIR EXPORT
 const cclShown = (d) => filled(d.jobNo) && filled(d.jobDate) && /^(Export|Import)$/.test(d.direction) && /^(Air|Sea)$/.test(d.mode);
 const localDay = (day) => day ? day + "T00:00:00" : "";   // read as that day in any time zone
 
+const cclPosted = (d) => round2(toNum(d.billedRevenue) - toNum(d.actualProfit));
 function cclGp(d, e) {
-  let income, expense, basis;
-  if (filled(d.finLockDate)) {
-    income = toNum(d.billedRevenue); expense = income - toNum(d.actualProfit); basis = "Billed − Posted (FL done)";
-  } else if (e) {
-    income = Math.max(toNum(e.estRevenue), toNum(e.unbilledRevenue)); expense = Math.max(toNum(e.estCost), toNum(e.unpostedCost));
-    basis = "Estimated (FL not done)";
-  } else return [null, null, null, ""];
-  return [round2(income), round2(income - expense), round2(expense), basis];
+  const locked = filled(d.finLockDate), billed = toNum(d.billedRevenue), posted = cclPosted(d);
+  if (!locked && !e) return [null, null, null, ""];
+  const income = locked ? billed : Math.max(toNum(d.provRevenue), billed);
+  const expense = locked ? posted : Math.max(toNum(e.estCost), posted);
+  return [round2(income), round2(income - expense), round2(expense),
+          locked ? "Billed − Posted (FL done)" : "Provisional / Billed (FL not done)"];
 }
 
 // Repeated text is sent as a number into dicts[field], which keeps the answer under Vercel's 4.5 MB limit
@@ -556,9 +556,9 @@ async function cclRefreshedAt(db) {
 async function cclData(db) {
   const [docs, evas, at] = await Promise.all([
     db.collection(CCL_JOBS).find({}, { projection: projectionOf(["jobNo", "direction", "mode", "jobDate", "opsLockDate", "finLockDate",
-      "location", "jobOwner", "billedRevenue", "actualProfit"]) }).toArray(),
+      "location", "jobOwner", "provRevenue", "billedRevenue", "actualProfit"]) }).toArray(),
     db.collection(CCL_EVA).find({}, { projection: projectionOf(["jobNo", "jobDate", "ataAtdFallback", "opsLockDate", "unbilledRevenue",
-      "unpostedCost", "estRevenue", "estCost"]) }).toArray(),
+      "unpostedCost", "estCost"]) }).toArray(),
     cclRefreshedAt(db),
   ]);
   if (!docs.length) throw new HttpError(500, "No clearance jobs found. Set STSPL_CLEARANCE_URI to the Custom Clearance dashboard's connection string (its MONGO_URI).");
@@ -596,7 +596,7 @@ async function cclDetails(db, ids) {
   const evaOf = new Map(evas.map((e) => [cclKey(e), e]));
   return { rows: docs.filter((d) => want.has(cclId(d))).map((d) => {
     const { jobNo, jobDate, ataAtdFallback, opsLockDate, finLockDate, ...amounts } = evaOf.get(cclKey(d)) || {};
-    return { ...amounts, ...d, shipmentId: cclId(d), jobNo: String(d.jobNo).trim(), lob: titleCase(cclLob(d)),
+    return { ...amounts, ...d, shipmentId: cclId(d), postedCost: cclPosted(d), jobNo: String(d.jobNo).trim(), lob: titleCase(cclLob(d)),
              jobDate: localDay(cclDay(d.jobDate)), etdEtaNew: localDay(cclAta(d, { ataAtdFallback })),
              opsLockDate: localDay(cclDay(d.opsLockDate)), finLockDate: localDay(cclDay(d.finLockDate)),
              evaOpsLock: localDay(cclDay(opsLockDate)), evaFinLock: localDay(cclDay(finLockDate)) };

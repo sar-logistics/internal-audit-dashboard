@@ -1771,7 +1771,7 @@ DRILLS_BY_DATASET.stsplccl = {
            "unpostedCost:Unposted Cost:n;receivableFrom:Receivable From;payableTo:Payable To") },
 };
 DRILLS_BY_DATASET.stsplccl.gpLoss = DRILLS_BY_DATASET.stsplccl.gpLow = DRILLS_BY_DATASET.stsplccl.gpHigh = { kind: "jobs", gp: true, cols: [
-  ...colList("jobNo:Job No;gpBasis:GP Basis;gpIncome:Revenue:n;gpExpense:Cost:n;gpProfit:GP:n"), ID_COLS_GP.find((c) => c.pct),
+  ...colList("jobNo:Job No;provRevenue:Provisional Revenue:n;billedRevenue:Billed Revenue:n;estCost:Provisional Cost (Estimated):n;postedCost:Posted Cost:n;gpBasis:GP Basis;gpIncome:Revenue:n;gpExpense:Cost:n;gpProfit:GP:n"), ID_COLS_GP.find((c) => c.pct),
   ...CCL_COLS_JOBS.slice(1)] };
 DRILLS_BY_DATASET.thailand = DRILLS_BY_DATASET.indonesia;   // same columns in the Thailand ops dashboard
 DRILLS_BY_DATASET.singapore = DRILLS_BY_DATASET.indonesia;  // and in the Singapore one (a copy of Thailand)
