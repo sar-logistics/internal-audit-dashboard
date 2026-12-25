@@ -321,6 +321,9 @@
   .dd-pop.ck .dd-opt[data-st=""] { color: var(--ink-faint); font-weight: 500; }
   .dd-pop.ck .dd-opt.on[data-st=""] { color: #fff; }
   .cf-list { max-height: 260px; overflow: auto; padding: 0 6px 6px; }
+  .lob-pop { width: auto; min-width: 180px; z-index: 80; }
+  .lob-pop .cf-list { max-height: 320px; padding: 6px; }
+  .lob-pop .cf-list label { font-weight: 600; padding: 7px 8px; white-space: nowrap; }
   .cf-list label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; font-size: 13px; border-radius: 6px; cursor: pointer; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink); }
   .cf-list label:hover { background: var(--paper); }
   .cf-list input { accent-color: #1F3A6E; }
@@ -787,7 +790,7 @@
         <label for="btMonth" id="btMonthLbl" class="hidden">Month</label><select class="select hidden" id="btMonth" aria-label="Month"></select>
         <label for="btFrom" id="btFromLbl">From</label><select class="select" id="btFrom"></select><input type="date" class="date-in hidden" id="btFromDay" aria-label="From date">
         <label for="btTo" id="btToLbl">To</label><select class="select" id="btTo"></select><input type="date" class="date-in hidden" id="btToDay" aria-label="To date">
-        <select class="select" id="btLob" aria-label="Line of business"><option value="">All LOBs</option></select>
+        <button type="button" class="select" id="btLob" aria-label="Line of business: All LOBs" aria-haspopup="dialog" aria-expanded="false">All LOBs</button>
         <span class="fx" id="btCurWrap"><select class="select" id="btCur" aria-label="Currency"><option>USD</option><option id="btCurLocal">CAD</option></select></span>
         <span class="fx" id="btFx">1 USD = <input id="btRate" type="number" min="0.01" step="0.01" value="1.40" aria-label="Exchange rate"> <span id="btRateCur">CAD</span></span>
       </div>
@@ -899,6 +902,7 @@
   </div>
 
   <div class="dd-pop hidden" id="ddPop" role="listbox"></div>
+  <div class="cf-pop lob-pop hidden" id="lobPop" role="dialog" aria-label="Lines of business"><div class="cf-list" id="lobList"></div></div>
   <div class="cf-pop hidden" id="cfPop" role="dialog" aria-label="Column filter">
     <div class="cf-sort"><button type="button" id="cfAsc">↑ Sort A → Z</button><button type="button" id="cfDesc">↓ Sort Z → A</button></div>
     <input type="text" id="cfSearch" placeholder="Search…" aria-label="Search values">
@@ -1215,7 +1219,8 @@ const REPORTS = {
 };
 // GP% per job (null when the company has no GP data yet or the job has no income)
 const gpPctOf = (r) => typeof r.gpIncome === "number" && r.gpIncome > 0 ? r.gpProfit / r.gpIncome * 100 : null;
-let lobPick = "";   // the LOB picked on any report or on Status; every page uses it when that company has the LOB
+let lobPick = null;   // the LOBs ticked on any report (a Set; null = all LOBs); kept across companies that have them
+let lobList = [];     // the LOBs of the company shown
 const bt = { jobs: [], jobsByJobDate: null, eva: [], flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
 
 function parseDay(v) {
@@ -1315,9 +1320,9 @@ function setBranchData(jobs, evaJobs) {
   bt.eva = keep(unpack(evaJobs));
   const all = [...bt.jobs, ...bt.eva];
   fillPeriodPickers(true);
-  const lobs = [...new Set(all.map((r) => r.lobLabel))].sort();
-  $("btLob").innerHTML = `<option value="">All LOBs</option>` + lobs.map((l) => `<option>${l}</option>`).join("");
-  $("btLob").value = lobs.includes(lobPick) ? lobPick : "";
+  lobList = [...new Set(all.map((r) => r.lobLabel))].sort();
+  closeLobs();
+  showLobs();
   renderBranchTable();
 }
 
@@ -1385,7 +1390,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 // prop / lo / hi pick the rows; cols (keys of colProp, labelled by label) are the table's columns.
 // Custom picks whole days and shows months as columns.
 function filterState() {
-  const v = PERIODS[curPeriod()], lob = $("btLob").value;
+  const v = PERIODS[curPeriod()], lob = lobsOn();
   if (v.custom) {
     const day = (id) => { const d = parseDay($(id).value); return d ? dayNum(d) : dayNum(new Date()); };
     const a = day("btFromDay"), b = day("btToDay"), lo = Math.min(a, b), hi = Math.max(a, b);
@@ -1420,11 +1425,10 @@ function inFilters(pool, report = bt.report) {
   const locked = lockOn(report) ? (pool === "jobs" ? (r) => !r.opsPending
                                    : report === "cost" ? (r) => !!(r.costLocked ?? r.opsLocked) : (r) => !!r.opsLocked) : () => true;
   const rows = pool === "jobs" && report === "total" && bt.jobsByJobDate || bt[pool];
-  return rows.filter((r) => r[prop] !== null && r[prop] >= lo && r[prop] <= hi && (!lob || r.lobLabel === lob) && locked(r));
+  return rows.filter((r) => r[prop] !== null && r[prop] >= lo && r[prop] <= hi && (!lob || lob.has(r.lobLabel)) && locked(r));
 }
 function filterLabel() {
-  const { short, lob } = filterState();
-  return `${short} · ${lob || "All LOBs"}`;
+  return `${filterState().short} · ${lobNames()}`;
 }
 
 // KPI numbers count up to their value: from 0 when the dashboard loads, else from the number shown, whenever
@@ -1576,7 +1580,55 @@ $("btReports").onclick = (e) => {
 $("btByAmount").onchange = (e) => { bt.byAmount = e.target.checked; renderBranchTable(); };
 $("btReqLock").onchange = (e) => { bt[ownCostLock(bt.report) ? "costReqLock" : "reqLock"] = e.target.checked; renderBranchTable(); };
 ["btMonth", "btFrom", "btTo", "btFromDay", "btToDay"].forEach((id) => { $(id).onchange = renderBranchTable; });
-$("btLob").onchange = () => { lobPick = $("btLob").value; renderBranchTable(); };
+// LOB filter: tick one or more. All ticked by default; unticking All LOBs clears the ticks so a few can be picked,
+// and until one is ticked every LOB still counts (closing the list with none ticked goes back to All LOBs).
+function lobsOn() {   // the ticked LOBs this company has; null = no LOB filter
+  const on = lobPick && lobList.filter((l) => lobPick.has(l));
+  return on && on.length && on.length < lobList.length ? new Set(on) : null;
+}
+const lobNames = () => { const on = lobsOn(); return on ? [...on].join(", ") : "All LOBs"; };
+function showLobs() {
+  const on = lobsOn(), btn = $("btLob");
+  btn.textContent = on ? (on.size === 1 ? [...on][0] : `${on.size} LOBs`) : "All LOBs";
+  btn.title = on ? lobNames() : "";
+  btn.setAttribute("aria-label", `Line of business: ${lobNames()}`);
+}
+const lobBoxes = () => [...$("lobList").querySelectorAll("input[data-i]")];
+function syncLobAll() {
+  const boxes = lobBoxes(), all = $("lobList").querySelector("[data-all]"), n = boxes.filter((b) => b.checked).length;
+  all.checked = n > 0 && n === boxes.length;
+  all.indeterminate = n > 0 && n < boxes.length;
+}
+function openLobs() {
+  const on = lobsOn(), pop = $("lobPop"), r = $("btLob").getBoundingClientRect();
+  $("lobList").innerHTML = `<label class="all"><input type="checkbox" data-all> All LOBs</label>` +
+    lobList.map((l, i) => `<label><input type="checkbox" data-i="${i}"${!on || on.has(l) ? " checked" : ""}> ${esc(l)}</label>`).join("");
+  syncLobAll();
+  pop.classList.remove("hidden");
+  pop.style.top = `${r.bottom + 6}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
+  $("btLob").setAttribute("aria-expanded", "true");
+  $("lobList").querySelector("[data-all]").focus({ preventScroll: true });
+}
+function closeLobs() { $("lobPop").classList.add("hidden"); $("btLob").setAttribute("aria-expanded", "false"); }
+const lobsOpen = () => !$("lobPop").classList.contains("hidden");
+$("btLob").onclick = () => lobsOpen() ? closeLobs() : openLobs();
+$("lobList").onchange = (e) => {
+  if ("all" in e.target.dataset) lobBoxes().forEach((b) => { b.checked = e.target.checked; });
+  syncLobAll();
+  const on = lobBoxes().filter((b) => b.checked).map((b) => lobList[+b.dataset.i]);
+  lobPick = on.length && on.length < lobList.length ? new Set(on) : null;
+  showLobs();
+  renderBranchTable();
+};
+document.addEventListener("mousedown", (e) => { if (lobsOpen() && !e.target.closest("#lobPop, #btLob")) closeLobs(); });
+document.addEventListener("keydown", (e) => {
+  if (!lobsOpen()) return;
+  if (e.key === "Escape") { e.preventDefault(); closeLobs(); $("btLob").focus(); }
+});
+$("lobPop").addEventListener("focusout", (e) => { if (e.relatedTarget && !e.relatedTarget.closest("#lobPop, #btLob")) closeLobs(); });
+addEventListener("resize", closeLobs);
+addEventListener("scroll", (e) => { if (lobsOpen() && !e.target.closest?.("#lobPop")) closeLobs(); }, true);
 $("btView").onchange = () => { fillPeriodPickers(false); renderBranchTable(); };
 const showRate = () => { const r = rateOf(ent().source); $("btRate").value = r >= 100 ? String(Math.round(r)) : r.toFixed(2); };
 function redrawMoney() {
@@ -1796,10 +1848,10 @@ function openKpi(key) {
 // (b = branch, o = job owner, m = month key; empty means all of them).
 function openCell(b, o, m) {
   const rep = REPORTS[bt.report];
-  const { colProp, label, sub, short, lob } = filterState();
+  const { colProp, label, sub, short } = filterState();
   const rows = bt.flagged.filter((r) => (!b || r.branch === b) && (!o || r.jobOwner === o) && (!m || r[colProp] === +m));
   const where = [b || "All branches", o].filter(Boolean).join(" › ");
-  openDrill(rep.title, drills()[bt.report], rows, `${where} · ${m ? label(+m) + (sub ? ` (${sub(+m)})` : "") : short} · ${lob || "All LOBs"}`);
+  openDrill(rep.title, drills()[bt.report], rows, `${where} · ${m ? label(+m) + (sub ? ` (${sub(+m)})` : "") : short} · ${lobNames()}`);
 }
 
 async function openDrill(title, drill, summaryRows, subtitle) {
@@ -2673,7 +2725,7 @@ document.querySelector(".sidebar").addEventListener("click", (e) => {
 // Dropdowns: a mouse click opens a styled menu instead of the browser's own list. The <select> stays the
 // source of truth: picking sets its value and fires "change", so every handler works as before. Touch
 // screens keep the phone's native picker.
-const DD_SEL = ".select, .adm-add select, .adm-tbl select, .ck-st";   // .ck-st: the checklist's status cells
+const DD_SEL = "select.select, .adm-add select, .adm-tbl select, .ck-st";   // .ck-st: the checklist's status cells
 const dd = { sel: null, hot: -1 };
 function closeDropdown() {
   if (!dd.sel) return;
@@ -2691,7 +2743,7 @@ function openDropdown(sel) {
   const pop = $("ddPop");
   pop.classList.toggle("ck", sel.classList.contains("ck-st"));   // status dots, in the cells' colours
   pop.innerHTML = [...sel.options].map((o, i) =>
-    `<div class="dd-opt${i === sel.selectedIndex ? " on" : ""}" role="option" data-i="${i}" data-st="${esc(o.value)}" aria-selected="${i === sel.selectedIndex}">${esc(o.value ? o.text : "— Not set")}</div>`).join("");
+    `<div class="dd-opt${i === sel.selectedIndex ? " on" : ""}" role="option" data-i="${i}" data-st="${esc(o.value)}" aria-selected="${i === sel.selectedIndex}">${esc(o.value || !sel.classList.contains("ck-st") ? o.text : "— Not set")}</div>`).join("");
   pop.classList.remove("hidden");
   const r = sel.getBoundingClientRect();
   pop.style.minWidth = `${r.width}px`;
