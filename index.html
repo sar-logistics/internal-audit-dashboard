@@ -840,7 +840,7 @@
           <span class="count" id="btCount"></span>
           <button class="btn-soft" id="btExpand" type="button">» Expand All</button>
           <label class="switch" id="btLockSwitch" title="Count only jobs whose Operation Lock is done"><input type="checkbox" id="btReqLock"><span class="track"></span>Require Ops Lock = <b id="btReqLockLbl">No</b></label>
-          <label class="switch hidden" id="btCommSwitch" title="Count Commission and Tank Commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
+          <label class="switch hidden" id="btCommSwitch" title="Count Commission, Tank Commission and Tank Agency Commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
           <label class="switch" id="btAmountSwitch"><input type="checkbox" id="btByAmount"><span class="track"></span>View by <b id="btByLbl">Count</b></label>
         </div>
         <div class="tbl-wrap"><table class="bt"><thead id="btHead"></thead><tbody id="btBody"></tbody></table></div>
@@ -1322,7 +1322,7 @@ function setBranchData(jobs, evaJobs) {
   bt.jobs = keep(unpack(jobs));
   bt.jobsByJobDate = ent().totalByJobDate ? keep(unpack(jobs, "jobDate")) : null;
   bt.eva = keep(unpack(evaJobs));
-  // STSPL ocean without its Commission and Tank Commission lines (evaJobs.noCommission: the jobs that have any)
+  // STSPL ocean without its Commission, Tank Commission and Tank Agency Commission lines (evaJobs.noCommission: the jobs that have any)
   const noComm = evaJobs?.noCommission || {};
   bt.evaNoComm = bt.eva.map((r) => {
     const n = noComm[r.jobNo];
