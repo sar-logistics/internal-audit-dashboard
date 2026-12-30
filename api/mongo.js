@@ -83,7 +83,8 @@ export async function connectDb(envNames, dbName) {
 // The shared client for a connection string. A failed one is dropped, so the next call starts afresh.
 function openClient(uri) {
   if (!g._auditMongo.has(uri)) {
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 3 });
+    // zlib: records travel compressed. The databases are far from Vercel's servers, so most of a load is transfer time
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 3, compressors: ["zlib"] });
     const p = client.connect();
     g._auditMongo.set(uri, p);
     p.catch(() => {
