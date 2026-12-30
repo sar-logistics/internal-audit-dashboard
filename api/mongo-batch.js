@@ -202,12 +202,15 @@ async function canadaData(db) {
 // STSPL air and ocean are laid out like SAR USA (same sync), so they go through the same functions with their own
 // collections. jobKey / lineKey: the job number field of the jobs / charge lines (default shipmentId); lobOf
 // maps the charge lines' LOB to SEA|AIR|ROAD EXPORT|IMPORT; cur: the suffix of the charge lines' amount fields.
+// The page shows STSPL from April 2026 (since in index.html): jobs whose ETD/ETA New is an ISO date before March 2026
+// aren't read. Empty dates and dates written another way are still read, and the page decides.
+const SINCE_2026_MAR = { etdEtaNew: { $not: /^(19\d\d|20[01]\d|202[0-5])-|^2026-0[12]-/ } };
 const US_LIKE = {
   usa:   { jobs: ["usa_ops_jobs"], etdeta: "usa_ops_etdeta", cur: "Usd", gp: true },
   // SAR UAE: the SAR USA rules over uae_ops_jobs / uae_ops_etdeta (sar-uae-ops); line amounts end in Aed
   uae:   { jobs: ["uae_ops_jobs"], etdeta: "uae_ops_etdeta", cur: "Aed", gp: true },
-  stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0 },
-  stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, seaOps: true,
+  stspl: { jobs: ["air_ops_export", "air_ops_import"], etdeta: "air_ops_etdeta", air: true, cur: "Inr", gp: true, revDays: 0, where: SINCE_2026_MAR },
+  stsplsea: { jobs: ["sea_jobs_export", "sea_jobs_import"], etdeta: "sea_export_etdeta", air: true, cur: "", gp: true, seaOps: true, where: SINCE_2026_MAR,
               jobKey: "shipmentNo", lineKey: "jobNo", lineLob: "lob", openByDay: true,
               lobOf: { "FFWD SEA EXP": "SEA EXPORT", "FFWD SEA IMP": "SEA IMPORT" } },
 };
@@ -243,12 +246,14 @@ const isSeaOpen = (d, today) => { const t = timeOf(d.etdEtaNew || d.jobDate); re
 
 // One row per job in usa_ops_jobs, as the USA dashboard reads them: branch = jobBranch › branch ›
 // location, owner = operator › jobOwner, period = ETD/ETA New › Job Date, open = no Operation Lock Date.
-async function usaJobs(db, cfg) {
-  const today = istToday();
-  const docs = (await Promise.all(cfg.jobs.map((name) => db.collection(name)
-    .find({}, { projection: { _id: 0, [jobKeyOf(cfg)]: 1, direction: 1, lob: 1, jobBranch: 1, branch: 1, location: 1, operator: 1,
+function readUsJobs(db, cfg) {
+  return Promise.all(cfg.jobs.map((name) => db.collection(name)
+    .find(cfg.where || {}, { projection: { _id: 0, [jobKeyOf(cfg)]: 1, direction: 1, lob: 1, jobBranch: 1, branch: 1, location: 1, operator: 1,
                               jobOwner: 1, etdEtaNew: 1, jobDate: 1, operationLockDate: 1, operationLock: 1,
-                              financialLockDate: 1, financialLock: 1, ...(cfg.gp ? USA_GP_PROJECTION : {}) } }).toArray()))).flat();
+                              financialLockDate: 1, financialLock: 1, ...(cfg.gp ? USA_GP_PROJECTION : {}) } }).toArray())).then((a) => a.flat());
+}
+function usaJobs(cfg, docs) {
+  const today = istToday();
   // (STSPL ocean leaves out records with no Shipment No, as the Sea Export Ops dashboard)
   return { fields: cfg.gp ? [...JOB_FIELDS, "gpIncome", "gpProfit", "gpExpense", "gpBasis"] : JOB_FIELDS,
            rows: docs.filter((d) => !cfg.seaOps || filled(d[jobKeyOf(cfg)])).map((d) => {
@@ -332,12 +337,12 @@ async function usaEvaJobs(db, cfg) {
 // on or before today − 3, cost on or before today − 7. Require Ops Lock: one of those lines has an Operation Lock
 // Date (opsLocked for revenue, costLocked for cost).
 const SEA_EVA_FIELDS = [...EVA_JOB_FIELDS, "costLocked"];
-async function seaEvaJobs(db, cfg) {
+// (only lines with an amount > 0 are read, about 1 in 25; amounts stored as text are read too)
+const PENDING_LINES = { $or: ["unbilledRevenue", "unpostedCost"].flatMap((f) => [{ [f]: { $gt: 0 } }, { [f]: { $type: "string" } }]) };
+async function seaEvaJobs(db, cfg, jobDocs) {
   const [docs, lines] = await Promise.all([
-    Promise.all(cfg.jobs.map((name) => db.collection(name)
-      .find({}, { projection: { _id: 0, [cfg.jobKey]: 1, direction: 1, lob: 1, location: 1, jobOwner: 1, etdEtaNew: 1, jobDate: 1 } })
-      .toArray())).then((a) => a.flat()),
-    db.collection(cfg.etdeta).find({}, { projection: { _id: 0, [cfg.lineKey]: 1, unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1 } })
+    jobDocs,
+    db.collection(cfg.etdeta).find(PENDING_LINES, { projection: { _id: 0, [cfg.lineKey]: 1, unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1 } })
       .toArray(),
   ]);
   const byJob = new Map();
@@ -366,8 +371,9 @@ async function seaEvaJobs(db, cfg) {
 async function usaData(db, entity) {
   const cfg = US_LIKE[entity];
   const newest = (name) => db.collection(name).find({}, { projection: { _id: 1 } }).sort({ _id: -1 }).limit(1).toArray();
+  const jobDocs = readUsJobs(db, cfg);   // STSPL ocean uses the same records for both lists
   const [jobs, evaJobs, stamps, ...latest] = await Promise.all([
-    usaJobs(db, cfg), cfg.seaOps ? seaEvaJobs(db, cfg) : usaEvaJobs(db, cfg),
+    jobDocs.then((docs) => usaJobs(cfg, docs)), cfg.seaOps ? seaEvaJobs(db, cfg, jobDocs) : usaEvaJobs(db, cfg),
     db.collection("_meta").find({ _id: { $in: [...cfg.jobs, cfg.etdeta].map((n) => "lastPush_" + n) } }).toArray(),
     ...[cfg.jobs[0], cfg.etdeta].map(newest),
   ]);
@@ -752,6 +758,21 @@ export async function lastRefreshedAt(waitMs = Infinity) {
 // ---------------------------------------------------------------- handler
 
 const cache = new Map();   // entity -> { payload, at }
+const building = new Map();   // entity -> the load in progress. Requests that arrive meanwhile wait for it, so a retry
+                              // after the Hub's 25-second limit gets that result instead of starting over.
+async function readEntity(entity, db) {
+  const data = entity === "stsplccl" ? await cclData(db) : US_LIKE[entity] ? await usaData(db, entity) : SEA_JOB_COLLECTIONS[entity] ? await seaOpsData(db, entity) : await canadaData(db);
+  const payload = { ...data, builtAt: new Date().toISOString() };
+  cache.set(entity, { payload, at: Date.now() });
+  return payload;
+}
+function buildOnce(entity, db) {
+  if (!building.has(entity)) {
+    const p = readEntity(entity, db).finally(() => building.delete(entity));
+    building.set(entity, p);
+  }
+  return building.get(entity);
+}
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -773,12 +794,8 @@ export default async function handler(req, res) {
     if (body.dataset === "chargeLines") return res.status(200).json(await chargeLines(await dbP, entity, body));
     if (!ENTITIES[body.dataset]) throw new HttpError(400, "Unknown dataset");
     const hit = cache.get(entity);
-    if (body.refresh || !hit || Date.now() - hit.at > TTL_MS) {
-      const db = await dbP;
-      const data = entity === "stsplccl" ? await cclData(db) : US_LIKE[entity] ? await usaData(db, entity) : SEA_JOB_COLLECTIONS[entity] ? await seaOpsData(db, entity) : await canadaData(db);
-      cache.set(entity, { payload: { ...data, builtAt: new Date().toISOString() }, at: Date.now() });
-    }
-    return res.status(200).json(cache.get(entity).payload);
+    const fresh = !body.refresh && hit && Date.now() - hit.at <= TTL_MS;
+    return res.status(200).json(fresh ? hit.payload : await buildOnce(entity, await dbP));
   } catch (err) {
     const e = ENTITIES[entity];
     const envName = e ? (e.envs.find((n) => process.env[n]) || e.envs[0]) : "the connection string";
