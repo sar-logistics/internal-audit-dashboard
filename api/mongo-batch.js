@@ -339,10 +339,11 @@ async function usaEvaJobs(db, cfg) {
 const SEA_EVA_FIELDS = [...EVA_JOB_FIELDS, "costLocked"];
 // (only lines with an amount > 0 are read, about 1 in 25; amounts stored as text are read too)
 const PENDING_LINES = { $or: ["unbilledRevenue", "unpostedCost"].flatMap((f) => [{ [f]: { $gt: 0 } }, { [f]: { $type: "string" } }]) };
-// The page's Include Commission switch (STSPL ocean): Commission and Tank Commission lines. evaJobs.noCommission holds,
+// The page's Include Commission switch (STSPL ocean): Commission, Tank Commission and Tank Agency Commission lines,
+// the same names as isCommission in the Sea Export Ops dashboard. evaJobs.noCommission holds,
 // for each job with such a pending line, the job's figures without them:
 // [revenue, cost, has revenue lines, has cost lines, revenue ops-locked, cost ops-locked]
-const COMMISSION_RE = /^\s*(tank\s+)?commission\s*$/i;
+const COMMISSION_RE = /^\s*(tank\s+(agency\s+)?)?commission(\s+charges?)?\s*$/i;
 // job no → its pending lines summed
 function sumPendingLines(lines, cfg) {
   const byJob = new Map();
