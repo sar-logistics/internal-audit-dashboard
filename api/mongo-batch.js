@@ -339,12 +339,12 @@ async function usaEvaJobs(db, cfg) {
 const SEA_EVA_FIELDS = [...EVA_JOB_FIELDS, "costLocked"];
 // (only lines with an amount > 0 are read, about 1 in 25; amounts stored as text are read too)
 const PENDING_LINES = { $or: ["unbilledRevenue", "unpostedCost"].flatMap((f) => [{ [f]: { $gt: 0 } }, { [f]: { $type: "string" } }]) };
-async function seaEvaJobs(db, cfg, jobDocs) {
-  const [docs, lines] = await Promise.all([
-    jobDocs,
-    db.collection(cfg.etdeta).find(PENDING_LINES, { projection: { _id: 0, [cfg.lineKey]: 1, unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1 } })
-      .toArray(),
-  ]);
+// The page's Include Commission switch (STSPL ocean): Commission and Tank Commission lines. evaJobs.noCommission holds,
+// for each job with such a pending line, the job's figures without them:
+// [revenue, cost, has revenue lines, has cost lines, revenue ops-locked, cost ops-locked]
+const COMMISSION_RE = /^\s*(tank\s+)?commission\s*$/i;
+// job no → its pending lines summed
+function sumPendingLines(lines, cfg) {
   const byJob = new Map();
   for (const l of lines) {
     const job = String(l[cfg.lineKey] ?? "").trim();
@@ -355,8 +355,25 @@ async function seaEvaJobs(db, cfg, jobDocs) {
     if (rev > 0) { t.rev += rev; t.revLines++; t.revLocked = t.revLocked || locked; }
     if (cost > 0) { t.cost += cost; t.costLines++; t.costLocked = t.costLocked || locked; }
   }
+  return byJob;
+}
+async function seaEvaJobs(db, cfg, jobDocs) {
+  const [docs, lines] = await Promise.all([
+    jobDocs,
+    db.collection(cfg.etdeta).find(PENDING_LINES, { projection: { _id: 0, [cfg.lineKey]: 1, charge: 1, unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1 } })
+      .toArray(),
+  ]);
+  const byJob = sumPendingLines(lines, cfg);
+  const commission = lines.filter((l) => COMMISSION_RE.test(String(l.charge ?? "")));
+  const withCommission = new Set(commission.map((l) => String(l[cfg.lineKey] ?? "").trim()));
+  const without = sumPendingLines(lines.filter((l) => withCommission.has(String(l[cfg.lineKey] ?? "").trim())
+                                                       && !COMMISSION_RE.test(String(l.charge ?? ""))), cfg);
+  const noCommission = Object.fromEntries([...withCommission].filter(Boolean).map((job) => {
+    const t = without.get(job);
+    return [job, t ? [round2(t.rev), round2(t.cost), t.revLines > 0, t.costLines > 0, t.revLocked, t.costLocked] : [0, 0, false, false, false, false]];
+  }));
   const today = istToday();
-  return { fields: SEA_EVA_FIELDS, rows: docs.filter((d) => filled(d[cfg.jobKey])).map((d) => {
+  return { noCommission, fields: SEA_EVA_FIELDS, rows: docs.filter((d) => filled(d[cfg.jobKey])).map((d) => {
     const job = String(d[cfg.jobKey]).trim();
     const lob = String(d.lob || "").trim().toUpperCase();
     const direction = d.direction || (/EXPORT/.test(lob) ? "Export" : /IMPORT/.test(lob) ? "Import" : titleCase(lob.split(" ").pop() || ""));
@@ -676,7 +693,8 @@ async function chargeLines(db, entity, body) {
   if (US_LIKE[entity]) {
     const cfg = US_LIKE[entity];
     // STSPL ocean: the job's lines with an amount > 0, whatever their LOB (Sea Export Ops dashboard)
-    const filter = cfg.seaOps ? { [lineKeyOf(cfg)]: anyOf(ids), [cost ? "unpostedCost" : "unbilledRevenue"]: { $gt: 0 } } : { [lineKeyOf(cfg)]: anyOf(ids),
+    const filter = cfg.seaOps ? { [lineKeyOf(cfg)]: anyOf(ids), [cost ? "unpostedCost" : "unbilledRevenue"]: { $gt: 0 },
+                                  ...(body.noCommission ? { charge: { $not: COMMISSION_RE } } : {}) } : { [lineKeyOf(cfg)]: anyOf(ids),
                      ...(cfg.lobOf ? { [cfg.lineLob]: { $in: Object.keys(cfg.lobOf) } }
                                    : { lobExportImport: { $regex: US_LOB_RE.source, $options: "i" } }),
                      [cost ? "unpostedCost" : "unbilledRevenue"]: cfg.air ? { $gte: AIR_MIN } : { $gt: 0 } };

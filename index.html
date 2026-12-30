@@ -840,6 +840,7 @@
           <span class="count" id="btCount"></span>
           <button class="btn-soft" id="btExpand" type="button">» Expand All</button>
           <label class="switch" id="btLockSwitch" title="Count only jobs whose Operation Lock is done"><input type="checkbox" id="btReqLock"><span class="track"></span>Require Ops Lock = <b id="btReqLockLbl">No</b></label>
+          <label class="switch hidden" id="btCommSwitch" title="Count Commission and Tank Commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
           <label class="switch" id="btAmountSwitch"><input type="checkbox" id="btByAmount"><span class="track"></span>View by <b id="btByLbl">Count</b></label>
         </div>
         <div class="tbl-wrap"><table class="bt"><thead id="btHead"></thead><tbody id="btBody"></tbody></table></div>
@@ -1097,7 +1098,8 @@ const ENTITIES = {
   "SAR USA":       { dataset: "usa",       source: "USD", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },
   "SAR UAE":       { dataset: "uae",       source: "AED", defaultRate: 3.6725, revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },   // as the UAE ops dashboard (a copy of the USA one)
   "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true },   // air only for now, as the India Air Operations dashboard; INR only
-  "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true },   // sea, same rules as STSPL air; INR only
+  // commission: has the Include Commission switch
+  "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true, commission: true },   // sea, same rules as STSPL air; INR only
   // as the STSPL Custom Clearance Ops dashboard; totalByJobDate: Total Jobs Created goes by Job Date, the rest by ATA/ATD
   "STSPL - Clearance": { dataset: "stsplccl", source: "INR", localOnly: true, since: [2026, 3], totalByJobDate: true, openNote: "ATA/ATD on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ATA/ATD on or before today − 3", costNote: "Unposted > 0, ATA/ATD on or before today − 7", costLock: true },
   "SAR Indonesia": { dataset: "indonesia", source: "IDR", defaultRate: 17500, openNote: "Status not CMP / CLS", finNote: "Job status not CLS", revNote: "WIP > 0, ETD/ETA over 3 days ago", costNote: "Accrual ≠ 0, ETD/ETA over 7 days ago" },   // as the Indonesia ops dashboard
@@ -1223,7 +1225,7 @@ const REPORTS = {
 const gpPctOf = (r) => typeof r.gpIncome === "number" && r.gpIncome > 0 ? r.gpProfit / r.gpIncome * 100 : null;
 let lobPick = null;   // the LOBs ticked on any report (a Set; null = all LOBs); kept across companies that have them
 let lobList = [];     // the LOBs of the company shown
-const bt = { jobs: [], jobsByJobDate: null, eva: [], flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
+const bt = { jobs: [], jobsByJobDate: null, eva: [], evaNoComm: [], withComm: true, flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
 
 function parseDay(v) {
   if (!v) return null;
@@ -1320,6 +1322,12 @@ function setBranchData(jobs, evaJobs) {
   bt.jobs = keep(unpack(jobs));
   bt.jobsByJobDate = ent().totalByJobDate ? keep(unpack(jobs, "jobDate")) : null;
   bt.eva = keep(unpack(evaJobs));
+  // STSPL ocean without its Commission and Tank Commission lines (evaJobs.noCommission: the jobs that have any)
+  const noComm = evaJobs?.noCommission || {};
+  bt.evaNoComm = bt.eva.map((r) => {
+    const n = noComm[r.jobNo];
+    return n ? { ...r, unbilledRevenue: n[0], unpostedCost: n[1], revFlag: r.revFlag && n[2], costFlag: r.costFlag && n[3], opsLocked: n[4], costLocked: n[5] } : r;
+  });
   const all = [...bt.jobs, ...bt.eva];
   fillPeriodPickers(true);
   lobList = [...new Set(all.map((r) => r.lobLabel))].sort();
@@ -1421,12 +1429,13 @@ const ownCostLock = (report) => report === "cost" && !!ent().costLock;
 const reqLockOf = (report = bt.report) => ownCostLock(report) ? bt.costReqLock : bt.reqLock;
 const lockOn = (report = bt.report) => reqLockOf(report) && !!REPORTS[report].lock;
 const kpiReport = (key) => key === "uc" && ent().costLock ? "cost" : bt.report;
+const noCommission = () => !!ent().commission && !bt.withComm;   // Include Commission switched off
 function inFilters(pool, report = bt.report) {
   const { prop, lo, hi, lob } = filterState();
   // (STSPL ocean sends a separate costLocked for Cost Not Posted)
   const locked = lockOn(report) ? (pool === "jobs" ? (r) => !r.opsPending
                                    : report === "cost" ? (r) => !!(r.costLocked ?? r.opsLocked) : (r) => !!r.opsLocked) : () => true;
-  const rows = pool === "jobs" && report === "total" && bt.jobsByJobDate || bt[pool];
+  const rows = pool === "jobs" && report === "total" && bt.jobsByJobDate || (pool === "eva" && noCommission() ? bt.evaNoComm : bt[pool]);
   return rows.filter((r) => r[prop] !== null && r[prop] >= lo && r[prop] <= hi && (!lob || lob.has(r.lobLabel)) && locked(r));
 }
 function filterLabel() {
@@ -1496,6 +1505,9 @@ function renderBranchTable() {
   $("btTitle").textContent = `Branch › Job Owner — ${rep.title}`;
   $("btAmountSwitch").classList.toggle("hidden", !rep.amtKey);
   $("btLockSwitch").classList.toggle("hidden", !rep.lock);   // Open Jobs are by definition not ops-locked
+  $("btCommSwitch").classList.toggle("hidden", !(ent().commission && rep.pool === "eva"));
+  $("btComm").checked = bt.withComm;
+  $("btCommLbl").textContent = bt.withComm ? "Yes" : "No";
   $("btReqLock").checked = reqLockOf();
   $("btReqLockLbl").textContent = reqLockOf() ? "Yes" : "No";
   $("btByLbl").textContent = byAmount ? "Amount" : "Count";
@@ -1579,6 +1591,7 @@ $("btReports").onclick = (e) => {
   }
   else if (e.target.closest("[data-sys=status]")) openChecklist();
 };
+$("btComm").onchange = (e) => { bt.withComm = e.target.checked; renderBranchTable(); };
 $("btByAmount").onchange = (e) => { bt.byAmount = e.target.checked; renderBranchTable(); };
 $("btReqLock").onchange = (e) => { bt[ownCostLock(bt.report) ? "costReqLock" : "reqLock"] = e.target.checked; renderBranchTable(); };
 ["btMonth", "btFrom", "btTo", "btFromDay", "btToDay"].forEach((id) => { $(id).onchange = renderBranchTable; });
@@ -1860,7 +1873,7 @@ async function openDrill(title, drill, summaryRows, subtitle) {
   const req = ++km.req;
   km.drill = drill;
   km.rows = [];
-  $("kmTitle").textContent = `${title} — ${subtitle}`;
+  $("kmTitle").textContent = `${title} — ${subtitle}${noCommission() && drill.kind !== "jobs" ? " · without commission" : ""}`;
   km.filters = {};
   km.sort = null;
   closeColFilter();
@@ -1872,12 +1885,13 @@ async function openDrill(title, drill, summaryRows, subtitle) {
   $("kmClose").focus();
 
   const jobNos = [...new Set(summaryRows.map((r) => r.jobNo))];
+  const noComm = noCommission();
   if (!jobNos.length) { if (req === km.req) renderKpiRows(); return; }
   try {
     // Asked for in batches of DETAIL_BATCH jobs, a few at a time, so a big list stays under the API's per-call limit
     const ask = (part) => drill.kind === "jobs"
       ? api("/api/mongo-batch", { dataset: "jobDetails", entity: ent().dataset, jobNos: part })
-      : api("/api/mongo-batch", { dataset: "chargeLines", entity: ent().dataset, jobNos: part, kind: drill.kind });
+      : api("/api/mongo-batch", { dataset: "chargeLines", entity: ent().dataset, jobNos: part, kind: drill.kind, noCommission: noComm });
     const parts = [];
     for (let i = 0; i < jobNos.length; i += DETAIL_BATCH) parts.push(jobNos.slice(i, i + DETAIL_BATCH));
     const rows = [];
