@@ -840,7 +840,7 @@
           <span class="count" id="btCount"></span>
           <button class="btn-soft" id="btExpand" type="button">» Expand All</button>
           <label class="switch" id="btLockSwitch" title="Count only jobs whose Operation Lock is done"><input type="checkbox" id="btReqLock"><span class="track"></span>Require Ops Lock = <b id="btReqLockLbl">No</b></label>
-          <label class="switch hidden" id="btCommSwitch" title="Count Commission, Tank Commission and Tank Agency Commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
+          <label class="switch hidden" id="btCommSwitch" title="Count the commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
           <label class="switch" id="btAmountSwitch"><input type="checkbox" id="btByAmount"><span class="track"></span>View by <b id="btByLbl">Count</b></label>
         </div>
         <div class="tbl-wrap"><table class="bt"><thead id="btHead"></thead><tbody id="btBody"></tbody></table></div>
@@ -1097,8 +1097,8 @@ const ENTITIES = {
   "SAR Canada":    { dataset: "canada",    source: "CAD", defaultRate: 1.4, revNote: "Unbilled > 0, ETD/ETA New on or before today − 3, FL not done", costNote: "Unposted > 0, ETD/ETA New on or before today − 7, FL not done" },
   "SAR USA":       { dataset: "usa",       source: "USD", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },
   "SAR UAE":       { dataset: "uae",       source: "AED", defaultRate: 3.6725, revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7" },   // as the UAE ops dashboard (a copy of the USA one)
-  "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true },   // air only for now, as the India Air Operations dashboard; INR only
   // commission: has the Include Commission switch
+  "STSPL":         { dataset: "stspl",     source: "INR", localOnly: true, since: [2026, 3], openNote: "Not ops-locked, ETD/ETA + 7 days passed", revNote: "Unbilled ≥ 1, ETD/ETA yesterday or earlier", costLock: true, commission: true },   // air only for now, as the India Air Operations dashboard; INR only
   "STSPL - Ocean": { dataset: "stsplsea",  source: "INR", localOnly: true, since: [2026, 3], openNote: "ETD/ETA on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ETD/ETA on or before today − 3", costNote: "Unposted > 0, ETD/ETA on or before today − 7", costLock: true, commission: true },   // sea, same rules as STSPL air; INR only
   // as the STSPL Custom Clearance Ops dashboard; totalByJobDate: Total Jobs Created goes by Job Date, the rest by ATA/ATD
   "STSPL - Clearance": { dataset: "stsplccl", source: "INR", localOnly: true, since: [2026, 3], totalByJobDate: true, openNote: "ATA/ATD on or before today − 7, Ops Lock not done", revNote: "Unbilled > 0, ATA/ATD on or before today − 3", costNote: "Unposted > 0, ATA/ATD on or before today − 7", costLock: true },
@@ -1322,10 +1322,10 @@ function setBranchData(jobs, evaJobs) {
   bt.jobs = keep(unpack(jobs));
   bt.jobsByJobDate = ent().totalByJobDate ? keep(unpack(jobs, "jobDate")) : null;
   bt.eva = keep(unpack(evaJobs));
-  // STSPL ocean without its Commission, Tank Commission and Tank Agency Commission lines (evaJobs.noCommission: the jobs that have any)
+  // STSPL ocean and air without their Commission, Tank Commission and Tank Agency Commission lines (evaJobs.noCommission: the jobs that have any)
   const noComm = evaJobs?.noCommission || {};
   bt.evaNoComm = bt.eva.map((r) => {
-    const n = noComm[r.jobNo];
+    const n = noComm[r.jobNo] || noComm[r.jobNo + "|" + r.lob];   // air: per job and LOB
     return n ? { ...r, unbilledRevenue: n[0], unpostedCost: n[1], revFlag: r.revFlag && n[2], costFlag: r.costFlag && n[3], opsLocked: n[4], costLocked: n[5] } : r;
   });
   const all = [...bt.jobs, ...bt.eva];
