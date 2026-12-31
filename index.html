@@ -1225,7 +1225,7 @@ const REPORTS = {
 const gpPctOf = (r) => typeof r.gpIncome === "number" && r.gpIncome > 0 ? r.gpProfit / r.gpIncome * 100 : null;
 let lobPick = null;   // the LOBs ticked on any report (a Set; null = all LOBs); kept across companies that have them
 let lobList = [];     // the LOBs of the company shown
-const bt = { jobs: [], jobsByJobDate: null, eva: [], evaNoComm: [], withComm: true, flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
+const bt = { jobs: [], jobsByJobDate: null, eva: [], evaNoComm: [], commOff: new Set(), flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
 
 function parseDay(v) {
   if (!v) return null;
@@ -1429,7 +1429,7 @@ const ownCostLock = (report) => report === "cost" && !!ent().costLock;
 const reqLockOf = (report = bt.report) => ownCostLock(report) ? bt.costReqLock : bt.reqLock;
 const lockOn = (report = bt.report) => reqLockOf(report) && !!REPORTS[report].lock;
 const kpiReport = (key) => key === "uc" && ent().costLock ? "cost" : bt.report;
-const noCommission = () => !!ent().commission && !bt.withComm;   // Include Commission switched off
+const noCommission = () => !!ent().commission && bt.commOff.has(company);   // Include Commission switched off (each company has its own setting)
 function inFilters(pool, report = bt.report) {
   const { prop, lo, hi, lob } = filterState();
   // (STSPL ocean sends a separate costLocked for Cost Not Posted)
@@ -1506,8 +1506,8 @@ function renderBranchTable() {
   $("btAmountSwitch").classList.toggle("hidden", !rep.amtKey);
   $("btLockSwitch").classList.toggle("hidden", !rep.lock);   // Open Jobs are by definition not ops-locked
   $("btCommSwitch").classList.toggle("hidden", !(ent().commission && rep.pool === "eva"));
-  $("btComm").checked = bt.withComm;
-  $("btCommLbl").textContent = bt.withComm ? "Yes" : "No";
+  $("btComm").checked = !noCommission();
+  $("btCommLbl").textContent = noCommission() ? "No" : "Yes";
   $("btReqLock").checked = reqLockOf();
   $("btReqLockLbl").textContent = reqLockOf() ? "Yes" : "No";
   $("btByLbl").textContent = byAmount ? "Amount" : "Count";
@@ -1591,7 +1591,7 @@ $("btReports").onclick = (e) => {
   }
   else if (e.target.closest("[data-sys=status]")) openChecklist();
 };
-$("btComm").onchange = (e) => { bt.withComm = e.target.checked; renderBranchTable(); };
+$("btComm").onchange = (e) => { bt.commOff[e.target.checked ? "delete" : "add"](company); renderBranchTable(); };
 $("btByAmount").onchange = (e) => { bt.byAmount = e.target.checked; renderBranchTable(); };
 $("btReqLock").onchange = (e) => { bt[ownCostLock(bt.report) ? "costReqLock" : "reqLock"] = e.target.checked; renderBranchTable(); };
 ["btMonth", "btFrom", "btTo", "btFromDay", "btToDay"].forEach((id) => { $(id).onchange = renderBranchTable; });
