@@ -840,7 +840,7 @@
           <span class="count" id="btCount"></span>
           <button class="btn-soft" id="btExpand" type="button">» Expand All</button>
           <label class="switch" id="btLockSwitch" title="Count only jobs whose Operation Lock is done"><input type="checkbox" id="btReqLock"><span class="track"></span>Require Ops Lock = <b id="btReqLockLbl">No</b></label>
-          <label class="switch hidden" id="btCommSwitch" title="Count the commission charges"><input type="checkbox" id="btComm" checked><span class="track"></span>Include Commission = <b id="btCommLbl">Yes</b></label>
+          <label class="switch hidden" id="btCommSwitch" title="Count the commission charges"><input type="checkbox" id="btComm"><span class="track"></span>Include Commission = <b id="btCommLbl">No</b></label>
           <label class="switch" id="btAmountSwitch"><input type="checkbox" id="btByAmount"><span class="track"></span>View by <b id="btByLbl">Count</b></label>
         </div>
         <div class="tbl-wrap"><table class="bt"><thead id="btHead"></thead><tbody id="btBody"></tbody></table></div>
@@ -1225,7 +1225,7 @@ const REPORTS = {
 const gpPctOf = (r) => typeof r.gpIncome === "number" && r.gpIncome > 0 ? r.gpProfit / r.gpIncome * 100 : null;
 let lobPick = null;   // the LOBs ticked on any report (a Set; null = all LOBs); kept across companies that have them
 let lobList = [];     // the LOBs of the company shown
-const bt = { jobs: [], jobsByJobDate: null, eva: [], evaNoComm: [], commOff: new Set(), flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
+const bt = { jobs: [], jobsByJobDate: null, eva: [], evaNoComm: [], commOn: new Set(), flagged: [], report: "total", byAmount: false, reqLock: false, costReqLock: true, open: new Set(), shown: [], allOpen: false };
 
 function parseDay(v) {
   if (!v) return null;
@@ -1429,7 +1429,7 @@ const ownCostLock = (report) => report === "cost" && !!ent().costLock;
 const reqLockOf = (report = bt.report) => ownCostLock(report) ? bt.costReqLock : bt.reqLock;
 const lockOn = (report = bt.report) => reqLockOf(report) && !!REPORTS[report].lock;
 const kpiReport = (key) => key === "uc" && ent().costLock ? "cost" : bt.report;
-const noCommission = () => !!ent().commission && bt.commOff.has(company);   // Include Commission switched off (each company has its own setting)
+const noCommission = () => !!ent().commission && !bt.commOn.has(company);   // Include Commission is off until switched on (each company has its own setting)
 function inFilters(pool, report = bt.report) {
   const { prop, lo, hi, lob } = filterState();
   // (STSPL ocean sends a separate costLocked for Cost Not Posted)
@@ -1591,7 +1591,7 @@ $("btReports").onclick = (e) => {
   }
   else if (e.target.closest("[data-sys=status]")) openChecklist();
 };
-$("btComm").onchange = (e) => { bt.commOff[e.target.checked ? "delete" : "add"](company); renderBranchTable(); };
+$("btComm").onchange = (e) => { bt.commOn[e.target.checked ? "add" : "delete"](company); renderBranchTable(); };
 $("btByAmount").onchange = (e) => { bt.byAmount = e.target.checked; renderBranchTable(); };
 $("btReqLock").onchange = (e) => { bt[ownCostLock(bt.report) ? "costReqLock" : "reqLock"] = e.target.checked; renderBranchTable(); };
 ["btMonth", "btFrom", "btTo", "btFromDay", "btToDay"].forEach((id) => { $(id).onchange = renderBranchTable; });
