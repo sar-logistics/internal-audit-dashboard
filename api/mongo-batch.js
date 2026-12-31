@@ -294,7 +294,7 @@ function usaGp(d, f = USA_GP_FIELDS) {
 async function usaEvaJobs(db, cfg) {
   const rows = await db.collection(cfg.etdeta)
     .find({}, { projection: { _id: 0, [lineKeyOf(cfg)]: 1, [cfg.lineLob || "lobExportImport"]: 1, location: 1, jobOwner: 1, etdEtaNew: 1,
-                              unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1 } }).toArray();
+                              unbilledRevenue: 1, unpostedCost: 1, operationLockDate: 1, ...(cfg.air ? { charge: 1 } : {}) } }).toArray();
   const byJob = new Map();
   for (const e of rows) {
     const job = String(e[lineKeyOf(cfg)] ?? "").trim();
@@ -304,18 +304,24 @@ async function usaEvaJobs(db, cfg) {
     let t = byJob.get(key);
     if (!t) {
       t = { job, lob, direction: titleCase(lob.split(" ")[1]), location: e.location || "", jobOwner: e.jobOwner || "",
-            etdEtaNew: e.etdEtaNew || "", locked: filled(e.operationLockDate), rev: 0, cost: 0 };
+            etdEtaNew: e.etdEtaNew || "", locked: filled(e.operationLockDate), rev: 0, cost: 0,
+            commission: false, revNoComm: 0, costNoComm: 0 };   // the sums without commission lines (STSPL air)
       byJob.set(key, t);
     }
     t.rev  += toNum(e.unbilledRevenue);
     t.cost += toNum(e.unpostedCost);
+    if (cfg.air && COMMISSION_RE.test(String(e.charge ?? ""))) t.commission = true;
+    else { t.revNoComm += toNum(e.unbilledRevenue); t.costNoComm += toNum(e.unpostedCost); }
   }
+  // Include Commission switched off (see COMMISSION_RE): "job|LOB" → the figures without commission; the ops lock stays the job's
+  const noCommission = cfg.air ? Object.fromEntries([...byJob.values()].filter((t) => t.commission).map((t) =>
+    [t.job + "|" + t.lob, [round2(t.revNoComm), round2(t.costNoComm), t.revNoComm >= AIR_MIN, t.costNoComm >= AIR_MIN, t.locked, t.locked]])) : undefined;
   // Air (groupEtdEtaByShipment + _renderEtdEtaFlagged in the India Air dashboard): Billing Pendency =
   // unbilled ≥ 1 and ETD/ETA New before today − revDays (STSPL air: 0 since 18 Nov 2026, so yesterday's jobs
   // count); Pending Cost = unposted ≥ 1, and the first line ops-locked only while the page's
   // Require Ops Lock switch is on (opsLocked; on by default for STSPL)
   const cutRev = istToday() - (cfg.revDays ?? 3) * 864e5;
-  return { fields: EVA_JOB_FIELDS, rows: [...byJob.values()].map((t) => {
+  return { noCommission, fields: EVA_JOB_FIELDS, rows: [...byJob.values()].map((t) => {
     const base = [t.job, t.direction, t.lob, t.location || "(No Branch)", t.jobOwner || "(Unknown)", t.etdEtaNew];
     // SAR USA (_renderEtdEtaFlagged there, since 16 Nov 2026): Revenue Not Billed = unbilled > 0 and the IST day of
     // ETD/ETA New on or before today − 3; Cost Not Posted = unposted > 0 and on or before today − 7
@@ -339,7 +345,7 @@ async function usaEvaJobs(db, cfg) {
 const SEA_EVA_FIELDS = [...EVA_JOB_FIELDS, "costLocked"];
 // (only lines with an amount > 0 are read, about 1 in 25; amounts stored as text are read too)
 const PENDING_LINES = { $or: ["unbilledRevenue", "unpostedCost"].flatMap((f) => [{ [f]: { $gt: 0 } }, { [f]: { $type: "string" } }]) };
-// The page's Include Commission switch (STSPL ocean): Commission, Tank Commission and Tank Agency Commission lines,
+// The page's Include Commission switch (STSPL ocean and air; air has only Commission): Commission, Tank Commission and Tank Agency Commission lines,
 // the same names as isCommission in the Sea Export Ops dashboard. evaJobs.noCommission holds,
 // for each job with such a pending line, the job's figures without them:
 // [revenue, cost, has revenue lines, has cost lines, revenue ops-locked, cost ops-locked]
@@ -694,11 +700,11 @@ async function chargeLines(db, entity, body) {
   if (US_LIKE[entity]) {
     const cfg = US_LIKE[entity];
     // STSPL ocean: the job's lines with an amount > 0, whatever their LOB (Sea Export Ops dashboard)
-    const filter = cfg.seaOps ? { [lineKeyOf(cfg)]: anyOf(ids), [cost ? "unpostedCost" : "unbilledRevenue"]: { $gt: 0 },
-                                  ...(body.noCommission ? { charge: { $not: COMMISSION_RE } } : {}) } : { [lineKeyOf(cfg)]: anyOf(ids),
+    const filter = cfg.seaOps ? { [lineKeyOf(cfg)]: anyOf(ids), [cost ? "unpostedCost" : "unbilledRevenue"]: { $gt: 0 } } : { [lineKeyOf(cfg)]: anyOf(ids),
                      ...(cfg.lobOf ? { [cfg.lineLob]: { $in: Object.keys(cfg.lobOf) } }
                                    : { lobExportImport: { $regex: US_LOB_RE.source, $options: "i" } }),
                      [cost ? "unpostedCost" : "unbilledRevenue"]: cfg.air ? { $gte: AIR_MIN } : { $gt: 0 } };
+    if (body.noCommission) filter.charge = { $not: COMMISSION_RE };   // Include Commission switched off
     const fields = [...US_CHARGE_FIELDS.map((f) => f.replace(/Usd$/, cfg.cur)), lineKeyOf(cfg)];
     return { rows: await db.collection(cfg.etdeta).find(filter, { projection: projectionOf(fields) }).toArray() };
   }
